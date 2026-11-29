@@ -187,26 +187,22 @@ export class HostsRepository implements ICrud<HostsEntity> {
                             'hosts.configProfileInboundUuid',
                         )
                         .where('internalSquadMembers.userId', '=', userId)
-                        .where((eb2) =>
-                            eb2.not(
-                                eb2.exists(
-                                    eb2
-                                        .selectFrom('internalSquadHostExclusions')
-                                        .whereRef(
-                                            'internalSquadHostExclusions.hostUuid',
-                                            '=',
-                                            'hosts.uuid',
-                                        )
-                                        .whereRef(
-                                            'internalSquadHostExclusions.squadUuid',
-                                            '=',
-                                            'internalSquadInbounds.internalSquadUuid',
-                                        )
-                                        .select(eb2.val(1).as('one')),
-                                ),
-                            ),
-                        )
                         .select(eb.val(1).as('one')),
+                ),
+            )
+            .where((eb) =>
+                eb.not(
+                    eb.exists(
+                        eb.selectFrom('internalSquadHostExclusions')
+                            .innerJoin(
+                                'internalSquadMembers',
+                                'internalSquadMembers.internalSquadUuid',
+                                'internalSquadHostExclusions.squadUuid',
+                            )
+                            .whereRef('internalSquadHostExclusions.hostUuid', '=', 'hosts.uuid')
+                            .where('internalSquadMembers.userId', '=', userId)
+                            .select(eb.val(1).as('one')),
+                    ),
                 ),
             )
             .$if(!returnDisabledHosts, (eb) => eb.where('hosts.isDisabled', '=', false))
