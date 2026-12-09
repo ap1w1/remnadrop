@@ -4,6 +4,7 @@ import { constants as zlibConstants, zstdCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import axios, { AxiosError, AxiosInstance } from 'axios';
 import https from 'node:https';
+import { TLSSocket } from 'node:tls';
 
 import { Injectable, Logger } from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
@@ -387,6 +388,35 @@ export class AxiosService {
                     ),
                 );
             }
+        }
+    }
+
+    /** Check the real node API through a temporary address override, without updating DB state. */
+    public async probeNodeCertificate(
+        opts: INodeConnectionOpts,
+    ): Promise<{ fingerprint: string | null; error: string | null }> {
+        const { url, httpsAgent } = this.resolveAgentAndUrl(GetSystemStatsCommand.url, opts);
+        try {
+            const response = await this.axiosInstance.get<GetSystemStatsCommand.Response>(url, {
+                timeout: 10_000,
+                httpsAgent,
+                maxRedirects: 0,
+            });
+            if (!response.data?.response?.system?.stats) {
+                return { fingerprint: null, error: 'Node API returned incomplete system stats' };
+            }
+            const socket = response.request?.res?.socket as TLSSocket | undefined;
+            const certificate = socket?.getPeerCertificate?.();
+            const fingerprint = certificate?.fingerprint256;
+            if (!fingerprint) {
+                return { fingerprint: null, error: 'Node TLS certificate is unavailable' };
+            }
+            return { fingerprint, error: null };
+        } catch (error) {
+            return {
+                fingerprint: null,
+                error: error instanceof AxiosError ? error.message : 'Node API connection failed',
+            };
         }
     }
 
