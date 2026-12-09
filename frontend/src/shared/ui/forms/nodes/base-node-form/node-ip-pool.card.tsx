@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, Group, NumberInput, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
-import { TbCopy, TbRefresh, TbRouter, TbTrash } from 'react-icons/tb'
+import { TbRefresh, TbRouter, TbTrash } from 'react-icons/tb'
 import { instance } from '@shared/api/axios'
 import { SectionCard } from '@shared/ui/section-card'
 
@@ -12,7 +12,6 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
     const [minutes, setMinutes] = useState<number | string>('')
     const [busy, setBusy] = useState('')
     const [error, setError] = useState('')
-    const [copied, setCopied] = useState(false)
     const base = `/api/nodes/${nodeUuid}/ip-pool`
     const refresh = useCallback(async () => { const result = await instance.get(base); setRecords(result.data.response) }, [base])
     useEffect(() => { void refresh().catch(() => setError('Не удалось загрузить IP-адреса')) }, [refresh])
@@ -23,23 +22,16 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
         catch (cause) { setError((cause as { response?: { data?: { message?: string } } }).response?.data?.message ?? 'Ошибка операции') }
         finally { setBusy('') }
     }
-    const copyToken = async () => {
-        setError('')
-        try { const result = await instance.get(`${base}/agent-token`); await navigator.clipboard.writeText(result.data.response.token); setCopied(true) }
-        catch { setError('Не удалось скопировать токен агента') }
-    }
 
     return <SectionCard.Root>
         <SectionCard.Section>
-            <Group justify="space-between" align="start">
-                <Stack gap={4}><Group><TbRouter size={20} /><Title order={5}>Управление IP</Title></Group><Text size="xs" c="dimmed">Резервные IPv4 для хостов выбранной ноды. Адрес управления нодой не меняется.</Text></Stack>
-                <Button size="xs" variant="subtle" leftSection={<TbCopy size={14} />} onClick={() => void copyToken()}>{copied ? 'Токен скопирован' : 'Токен агента'}</Button>
-            </Group>
+            <Group><TbRouter size={20} /><Title order={5}>Управление IP</Title></Group>
+            <Text size="xs" c="dimmed" mt="xs">Резервные IPv4 для хостов выбранной ноды. Проверка не меняет сохранённый адрес управления нодой.</Text>
         </SectionCard.Section>
         <SectionCard.Section><Stack gap="sm">
             {error && <Alert color="red">{error}</Alert>}
             <Group align="end"><TextInput style={{ flex: 1 }} label="Резервный публичный IPv4" placeholder="Публичный IPv4" value={ip} onChange={event => setIp(event.currentTarget.value)} /><NumberInput label="Интервал, мин" placeholder="Вручную" min={5} max={525600} value={minutes} onChange={setMinutes} w={140} /><Button loading={busy === 'add'} disabled={!ip.trim()} onClick={() => void action('add', () => instance.post(base, { ip, rotationMinutes: minutes === '' ? null : Number(minutes) }).then(() => setIp('')))}>Добавить</Button></Group>
-            <Table.ScrollContainer minWidth={500}><Table highlightOnHover><Table.Thead><Table.Tr><Table.Th>IP</Table.Th><Table.Th>Проверка нодой</Table.Th><Table.Th>Период</Table.Th><Table.Th /></Table.Tr></Table.Thead><Table.Tbody>
+            <Table.ScrollContainer minWidth={500}><Table highlightOnHover><Table.Thead><Table.Tr><Table.Th>IP</Table.Th><Table.Th>Связь с нодой</Table.Th><Table.Th>Период</Table.Th><Table.Th /></Table.Tr></Table.Thead><Table.Tbody>
                 {records.map(entry => <Table.Tr key={entry.id}>
                     <Table.Td><Text ff="monospace" size="sm">{entry.ip}</Text>{entry.is_active && <Badge color="teal" size="xs">Активный</Badge>}</Table.Td>
                     <Table.Td><Badge color={entry.tcp_reachable === true ? 'teal' : entry.tcp_reachable === false ? 'red' : 'gray'} variant="light">{entry.tcp_reachable === true ? 'Нода подтверждена' : entry.tcp_reachable === false ? 'Не подтверждена' : 'Не проверен'}</Badge><Text size="xs" c="dimmed">{entry.last_checked_at ? new Date(entry.last_checked_at).toLocaleString('ru-RU') : '—'}</Text>{entry.last_error && <Text size="xs" c="red">{entry.last_error}</Text>}</Table.Td>
@@ -48,7 +40,7 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
                 </Table.Tr>)}
                 {!records.length && <Table.Tr><Table.Td colSpan={4}><Text ta="center" c="dimmed" py="md">Нет добавленных IP</Text></Table.Td></Table.Tr>}
             </Table.Tbody></Table></Table.ScrollContainer>
-            <Text c="dimmed" size="xs">Установите IP-агент на ноде и разрешите панели TCP-подключение к порту 30271. Агент подтверждает адрес интерфейса и отвечает на одноразовый запрос; проверка не меняет IP или конфигурацию Xray.</Text>
+            <Text c="dimmed" size="xs">Панель временно подключается к API ноды через проверяемый IP и сравнивает сертификат с адресом ноды. Исходный адрес остаётся в настройках; переключение хостов возможно только после подтверждения.</Text>
         </Stack></SectionCard.Section>
     </SectionCard.Root>
 }
