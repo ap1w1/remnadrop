@@ -20,12 +20,26 @@ const fields = [
     ['load5', 'Очередь задач за 5 мин'], ['load15', 'Очередь задач за 15 мин'],
     ['available', 'Доступность, %'], ['rxTotal', 'Получено с запуска'], ['txTotal', 'Отправлено с запуска']
 ].map(([value, label]) => ({ value, label }))
-const byteMetrics=new Set(['rx','tx','rxTotal','txTotal','memoryUsed','memoryTotal'])
+const byteMetrics=new Set(['rxTotal','txTotal','memoryUsed','memoryTotal'])
 const rateMetrics=new Set(['rx','tx'])
 const units=['Б','КиБ','МиБ','ГиБ','ТиБ']
-const zoneOptions=[{value:Intl.DateTimeFormat().resolvedOptions().timeZone,label:'Часовой пояс браузера'},
-    {value:'UTC',label:'UTC'},...((Intl as unknown as {supportedValuesOf?: (key:string)=>string[]}).supportedValuesOf?.('timeZone')??[])
-        .filter(zone=>zone!==Intl.DateTimeFormat().resolvedOptions().timeZone&&zone!=='UTC')
+const rateUnits=['бит/с','кбит/с','Мбит/с','Гбит/с','Тбит/с']
+const formatValue=(value:number)=>value>0&&value<0.01?'<0,01':value.toLocaleString('ru-RU',{maximumFractionDigits:2})
+
+// Both directions share one SI scale, even if only one crosses a unit boundary.
+function speedScale(rows: Row[], rates: string[]) {
+    let peakBits = 0
+    for (const row of rows) {
+        for (const rate of rates) peakBits = Math.max(peakBits, Number(row[rate] ?? 0) * 8)
+    }
+    let level = 0
+    while (level < rateUnits.length - 1 && peakBits >= 1000 ** (level + 1)) level++
+    return { divisor: 1000 ** level / 8, unit: rateUnits[level] }
+}
+const browserZone=Intl.DateTimeFormat().resolvedOptions().timeZone
+const zoneOptions=[{value:browserZone,label:'Часовой пояс браузера'},
+    ...(browserZone==='UTC'?[]:[{value:'UTC',label:'UTC'}]),...((Intl as unknown as {supportedValuesOf?: (key:string)=>string[]}).supportedValuesOf?.('timeZone')??[])
+        .filter(zone=>zone!==browserZone&&zone!=='UTC')
         .map(zone=>({value:zone,label:zone}))]
 export const formatMonitoringTime=(value:string,zone:string)=>new Intl.DateTimeFormat('ru-RU',{
     timeZone:zone,year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
@@ -73,20 +87,29 @@ export function NodeHistory({timeZone,onTimeZoneChange}:{timeZone:string;onTimeZ
         const timer = live ? window.setInterval(() => void load(), 60000) : undefined
         return () => { active = false; if (timer) window.clearInterval(timer) }
     }, [selected, from, to, live])
+    const rates = metrics.filter(metric => rateMetrics.has(metric))
+    const otherMetrics = metrics.filter(metric => !rateMetrics.has(metric))
+    const speed = speedScale(rows, rates)
+    const separateSpeedAxis = rates.length > 0 && otherMetrics.length > 0
+    const onRight = (metric: string) => separateSpeedAxis && rateMetrics.has(metric)
     const scales=new Map(metrics.map(metric=>{
+        if(rateMetrics.has(metric))return [metric,speed] as const
         if(!byteMetrics.has(metric))return [metric,{divisor:1,unit:''}] as const
         const maximum=rows.reduce((max,row)=>Math.max(max,Number(row[metric]??0)),0)
         const level=Math.min(4,Math.max(0,Math.floor(Math.log(Math.max(1,maximum))/Math.log(1024))))
-        return [metric,{divisor:1024**level,unit:units[level]+(rateMetrics.has(metric)?'/с':'')}] as const
+        return [metric,{divisor:1024**level,unit:units[level]}] as const
     }))
     const labelFor=(metric:string)=>`${fields.find(f=>f.value===metric)?.label??metric}${scales.get(metric)?.unit?' · '+scales.get(metric)!.unit:''}`
     const points = new Map<string, Record<string, string | number | null>>()
+    const markerOnRight = onRight(metrics[0])
+    let chartMax = 0
     for (const row of rows) {
         const point = points.get(row.time) ?? {time:row.time}
         for (const metric of metrics) {
             const raw=row[metric]
-            point[`${row.node_uuid}:${metric}`] = typeof raw==='number'
-                ? Number((raw/(scales.get(metric)?.divisor??1)).toFixed(metric==='online'?0:2)) : null
+            const value = typeof raw==='number' ? raw/(scales.get(metric)?.divisor??1) : null
+            point[`${row.node_uuid}:${metric}`] = value
+            if (value !== null && onRight(metric) === markerOnRight) chartMax = Math.max(chartMax, value)
         }
         points.set(row.time,point)
     }
@@ -100,8 +123,6 @@ export function NodeHistory({timeZone,onTimeZoneChange}:{timeZone:string;onTimeZ
         return {...e,fraction}
     }).filter(e=>Number.isFinite(e.fraction)&&e.fraction>=0&&e.fraction<=1)
     const seriesColors=['cyan.6','violet.6','orange.6','green.6','red.6','pink.6','yellow.6']
-    const plottedValues=timeline.flatMap(point=>selected.flatMap(id=>metrics.map(metric=>point[`${id}:${metric}`])))
-    const chartMax=plottedValues.reduce<number>((max,value)=>typeof value==='number'?Math.max(max,value):max,1)
     const referenceLines=markers.slice(0,80).flatMap(event=>{
         const point=timeline.reduce<(typeof timeline)[number]|null>((closest,candidate)=>
             !closest||Math.abs(new Date(String(candidate.time)).getTime()-new Date(event.time).getTime())<
@@ -109,7 +130,7 @@ export function NodeHistory({timeZone,onTimeZoneChange}:{timeZone:string;onTimeZ
         const value=point?.[`${event.node_uuid}:${metrics[0]}`]
         if(!point||typeof value!=='number')return []
         const x=formatMonitoringTime(String(point.time),timeZone)
-        return [{segment:[{x,y:chartMax},{x,y:value}] as const,color:seriesColors[selected.indexOf(event.node_uuid)%seriesColors.length],strokeDasharray:'3 4'}]
+        return [{segment:[{x,y:chartMax},{x,y:value}] as const,yAxisId:markerOnRight?'right':undefined,color:seriesColors[selected.indexOf(event.node_uuid)%seriesColors.length],strokeDasharray:'3 4'}]
     })
     const selectPreset = (value:string) => {
         setPreset(value);setLive(false)
@@ -157,7 +178,7 @@ export function NodeHistory({timeZone,onTimeZoneChange}:{timeZone:string;onTimeZ
             <Group gap="xs"><TbChartLine size={19}/><Text fw={700}>История метрик</Text><Badge variant="light" color="gray">{selected.length} нод</Badge></Group>
             <Group gap="xs">
                 <Switch size="xs" label="Автообновление" checked={live} onChange={e=>setLive(e.currentTarget.checked)}/>
-                <Tooltip label="Скачать данные в CSV"><Button size="compact-sm" variant="subtle" leftSection={<TbDownload size={16}/>} disabled={!rows.length||busy||!!error} onClick={exportCsv}>CSV</Button></Tooltip>
+                <Tooltip label="Скачать CSV · rx и tx в байтах в секунду"><Button size="compact-sm" variant="subtle" leftSection={<TbDownload size={16}/>} disabled={!rows.length||busy||!!error} onClick={exportCsv}>CSV</Button></Tooltip>
                 <Menu position="bottom-end" shadow="md" withinPortal>
                     <Menu.Target><Button size="compact-sm" variant="subtle" leftSection={<TbDotsVertical size={15}/>}>Ещё</Button></Menu.Target>
                     <Menu.Dropdown>
@@ -204,10 +225,10 @@ export function NodeHistory({timeZone,onTimeZoneChange}:{timeZone:string;onTimeZ
 
         {error&&<Alert color="red" withCloseButton onClose={()=>setError('')}>{error}</Alert>}
         {notice&&<Alert color="teal" withCloseButton onClose={()=>setNotice('')}>{notice}</Alert>}
-        <Text size="xs" c="dimmed">Хранение: {retention} дней · Шаг: {bucket/60} мин · Время: {timeZone} · CPU без агента оценивается по очереди задач на ядро · Сетевые счётчики сбрасываются при перезапуске ноды</Text>
+        <Text size="xs" c="dimmed">Хранение: {retention} дней · Шаг: {bucket/60} мин · Время: {timeZone}{rates.length > 0 && ' · Средняя скорость за интервал по счётчикам основного интерфейса'}{metrics.includes('cpu') && ' · CPU без агента оценивается по очереди задач на ядро'}</Text>
         {busy ? <Text>Загрузка…</Text> : !selected.length ? <Text>Выберите ноды</Text> : loaded && !rows.length ? <Text>За выбранный период данных пока нет. Сбор начинается после установки обновления.</Text> : <Stack gap="xs">
             <Group justify="space-between" align="center"><Text fw={600} size="sm">{metrics.map(labelFor).join(', ')}</Text><Badge variant="light">{markers.length} событий</Badge></Group>
-            {!!markers.length && <Box role="group" aria-label="События на временной шкале" style={{height:36,position:'relative',borderBottom:'1px solid var(--mantine-color-default-border)',marginLeft:65,marginRight:18}}>
+            {!!markers.length && <Box role="group" aria-label="События на временной шкале" style={{height:36,position:'relative',borderBottom:'1px solid var(--mantine-color-default-border)',marginLeft:otherMetrics.length ? 65 : 105,marginRight:separateSpeedAxis ? 105 : 18}}>
                 {markers.map(e=><Tooltip key={e.id} multiline maw={260} label={formatMonitoringTime(e.time,timeZone)+' · '+(nodes.find(n=>n.value===e.node_uuid)?.label??e.node_uuid)+' · '+eventLabel(e)+' ('+metricLabel(e.metric)+')'} withArrow>
                     <Box role="img" pos="absolute" style={{left:(e.fraction*100)+'%',top:5,transform:'translateX(-50%)',zIndex:1}} aria-label={eventLabel(e)} tabIndex={0}>
                         {e.kind==='threshold'||e.kind==='disconnected'?<TbAlertCircleFilled size={20} color="var(--mantine-color-red-6)"/>:<TbCircleCheckFilled size={20} color="var(--mantine-color-teal-6)"/>}
@@ -217,14 +238,18 @@ export function NodeHistory({timeZone,onTimeZoneChange}:{timeZone:string;onTimeZ
             <LineChart h={420} data={chartData} dataKey="time" referenceLines={referenceLines}
                 series={selected.flatMap((id,i)=>metrics.map((metric,j)=>({
                     name:`${id}:${metric}`,
-                    label:`${nodes.find(n=>n.value===id)?.label??id} · ${labelFor(metric)}`,
+                    label:`${nodes.find(n=>n.value===id)?.label??id} · ${rateMetrics.has(metric) ? metricLabel(metric) : labelFor(metric)}`,
+                    yAxisId:onRight(metric)?'right':undefined,
                     color:seriesColors[(i*metrics.length+j)%seriesColors.length]
                 })))}
                 connectNulls={false} withLegend={selected.length*metrics.length<=12} withDots={false} curveType="linear"
                 tooltipProps={{contentStyle:{maxHeight:320,overflowY:'auto',maxWidth:500}}}
                 xAxisProps={{minTickGap:45,interval:'preserveStartEnd'}}
-                valueFormatter={value=>Number(value).toLocaleString('ru-RU',{maximumFractionDigits:2})}
-                yAxisProps={{allowDecimals:!(metrics.length===1&&metrics[0]==='online'),tickFormatter:value=>Number(value).toLocaleString('ru-RU',{maximumFractionDigits:2})}} />
+                lineProps={series => rateMetrics.has(series.name.split(':')[1]) ? {unit:' '+speed.unit} : {}}
+                valueFormatter={formatValue}
+                yAxisProps={otherMetrics.length ? {allowDecimals:!(otherMetrics.length===1&&otherMetrics[0]==='online')} : {width:100,unit:' '+speed.unit}}
+                withRightYAxis={separateSpeedAxis}
+                rightYAxisProps={{width:100,unit:' '+speed.unit}} />
             <Group gap="xs" mt="xs"><Badge variant="light" color="red" leftSection={<TbAlertCircleFilled size={12}/>}>Падение / превышение</Badge><Badge variant="light" color="teal" leftSection={<TbCircleCheckFilled size={12}/>}>Восстановление</Badge><Text size="xs" c="dimmed">Маркеры соответствуют времени события; наведите для подробностей</Text></Group>
         </Stack>}
     </Stack></Card>

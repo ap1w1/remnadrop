@@ -1,10 +1,19 @@
 # Monitoring
 
-Open Управление → Мониторинг → Просмотр and select up to 20 nodes and a period of up to 90 days.
-The scheduler collects samples every minute. Graph buckets contain averages and
-are limited to approximately 600 points per node. CSV exports the same selected
-data. Missing samples remain null, not zero. Traffic counters are cumulative since
-node/interface startup and may reset. Availability describes the panel connection.
+В разделе **Управление → Мониторинг** можно выбрать до 200 нод и период в пределах срока хранения
+(по умолчанию 90 дней). Панель сохраняет показатели раз в минуту и группирует их примерно
+в 600 точек на ноду. Доступность отражает связь ноды с панелью.
+
+График показывает среднюю скорость основного сетевого интерфейса. Для каждого направления
+панель делит суммарный прирост счётчика байтов на длительность учтённых интервалов.
+Она пропускает пары замеров с пропуском минуты, сбросом счётчика или сменой интерфейса.
+Если подходящих пар нет, на графике остаётся разрыв. Для старых замеров без данных о времени
+работы системы панель берёт разницу между отметками времени.
+
+В API истории и CSV поля `rx` и `tx` содержат байты в секунду, а `rxTotal` и `txTotal` — последние
+известные значения счётчиков в байтах за интервал. График переводит обе скорости в одну
+шкалу бит/с. Например, 750 000 000 байт за 60 секунд соответствуют 100 Мбит/с.
+При совместном просмотре с онлайном шкала скорости находится справа.
 
 CPU percentage requires the bundled Linux agent; load averages are separate metrics.
 The migration script creates a private `NODE_METRICS_SECRET` automatically.
