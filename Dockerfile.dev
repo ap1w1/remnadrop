@@ -48,6 +48,10 @@ COPY backend/ ./
 RUN DATABASE_URL=postgresql://postgres:postgres@localhost:5432/build npm run migrate:generate
 COPY --from=frontend-build /build/dist ./frontend
 RUN NODE_OPTIONS=--max-old-space-size=3072 npm run build && npm run build:seed
+RUN --network=none node scripts/check-panel-modules.cjs api \
+    && node scripts/check-panel-modules.cjs scheduler \
+    && node scripts/check-panel-modules.cjs processor \
+    && node --test scripts/node-ip-probe.test.cjs
 
 FROM backend-build AS development
 ENV NODE_ENV=production
