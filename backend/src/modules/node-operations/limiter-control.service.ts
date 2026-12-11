@@ -2,16 +2,30 @@ import { BadRequestException, Injectable, ServiceUnavailableException } from '@n
 import { request } from 'node:http';
 import { resolve } from 'node:path';
 import Redis, { type RedisOptions } from 'ioredis';
+import { PrismaService } from '@common/database/prisma.service';
 import { LimiterBridgeSecretsService } from './limiter-bridge-secrets.service';
 
 export type LimiterUserState = { ignored:boolean; permanentIgnore:boolean; ignoredUntil:string|null; restoreAt:string|null };
+
+// The Go worker uses half-second scores for leases and 60 s for retry backoff.
+// Repair missing jobs and shortened blocks without taking a job from a worker.
+const repairTimers = `
+  local retryUntil = tonumber(ARGV[1]) + 60
+  for i=2,#ARGV,2 do
+    local due, id = tonumber(ARGV[i]), ARGV[i+1]
+    local score = tonumber(redis.call('ZSCORE', KEYS[1], id))
+    if not score or (score == math.floor(score) and score > math.max(due, retryUntil)) then
+      redis.call('ZADD', KEYS[1], due, id)
+    end
+  end
+  return 1`;
 
 /** The control socket is private to the panel user; it is never an exposed TCP listener. */
 @Injectable()
 export class LimiterControlService {
   readonly socketPath = '/var/lib/remnawave/limiter/control.sock';
   private processExpected=false;
-  constructor(private readonly secrets:LimiterBridgeSecretsService) {}
+  constructor(private readonly secrets:LimiterBridgeSecretsService,private readonly db:PrismaService) {}
   setProcessExpected(value:boolean):void{this.processExpected=value;}
   isProcessExpected():boolean{return this.processExpected;}
 
@@ -49,7 +63,10 @@ export class LimiterControlService {
   async health():Promise<{ready:boolean;lastCheck:string;pauseReason?:string}|null> {
     try{return await this.call('GET','/health');}catch{return null;}
   }
-  pause():Promise<{paused:boolean;pendingRestores:number}>{return this.call('POST','/pause',{});}
+  async pause():Promise<{paused:boolean;pendingRestores:number}>{
+    const state=await this.call<{paused:boolean;pendingRestores:number}>('POST','/pause',{});
+    return {...state,pendingRestores:await this.pendingCount(state.pendingRestores)};
+  }
   resume():Promise<unknown>{return this.call('POST','/resume',{});}
 
   private options():RedisOptions {
@@ -69,7 +86,56 @@ export class LimiterControlService {
 
   // Read the same overrides as /settings in Telegram, including while the engine is stopped.
   overrides():Promise<Record<string,string>> { return this.redis(client=>client.hgetall('config:overrides')); }
-  pendingRestores():Promise<number> { return this.redis(client=>client.zcard('restore:queue')); }
+  async pendingRestores():Promise<number> {
+    return this.pendingCount(await this.redis(client=>client.zcard('restore:queue')));
+  }
+  private async pendingCount(queued:number):Promise<number> {
+    // After import, SQL owns the deadlines. A stale Redis job after a manual
+    // enable must not prevent shutdown, nor may an empty cache permit it early.
+    const storage=await this.restoreStorage();
+    return storage.imported?storage.pending:Math.max(queued,storage.pending);
+  }
+  async restoreStorage(){
+    const [state]=await this.db.$queryRaw<{imported:boolean;pending:number}[]>`
+      SELECT restore_queue_imported AS imported,
+        (SELECT count(*)::int FROM users WHERE limiter_restore_at IS NOT NULL) AS pending
+      FROM limiter_settings WHERE id=1`;
+    if(!state)throw new ServiceUnavailableException('Не удалось проверить сроки блокировок Limiter');
+    return state;
+  }
+  async syncRestoreQueue():Promise<void> {
+    const state=await this.restoreStorage();
+    if(state.imported&&!state.pending)return;
+    await this.redis(async client=>{
+      if(!state.imported){
+        // Previous releases only stored deadlines in DB 8. Import them before
+        // the first engine start. The marker and deadlines commit together.
+        const entries=await client.zrange('restore:queue',0,-1,'WITHSCORES');
+        const legacy:{id:string;due:number}[]=[];
+        for(let i=0;i<entries.length;i+=2){
+          const id=entries[i],due=Math.floor(Number(entries[i+1]));
+          if(/^[1-9]\d*$/.test(id)&&Number.isSafeInteger(Number(id))&&Number.isSafeInteger(due)&&due>0)
+            legacy.push({id,due});
+        }
+        await this.db.$executeRaw`
+          WITH claimed AS (
+            UPDATE limiter_settings SET restore_queue_imported=true
+            WHERE id=1 AND NOT restore_queue_imported RETURNING id
+          )
+          UPDATE users u SET limiter_restore_at=to_timestamp(timer.due)
+          FROM jsonb_to_recordset(${JSON.stringify(legacy)}::jsonb) AS timer(id bigint,due float8)
+          WHERE EXISTS (SELECT 1 FROM claimed) AND u.t_id=timer.id
+            AND u.status='DISABLED' AND u.limiter_restore_at IS NULL`;
+      }
+      const timers=await this.db.$queryRaw<{id:string;due:number}[]>`
+        SELECT t_id::text AS id,extract(epoch FROM limiter_restore_at)::float8 AS due
+        FROM users WHERE limiter_restore_at IS NOT NULL AND status='DISABLED'`;
+      for(let i=0;i<timers.length;i+=500){
+        const args=timers.slice(i,i+500).flatMap(t=>[String(t.due),t.id]);
+        await client.eval(repairTimers,1,'restore:queue',Math.floor(Date.now()/1000),...args);
+      }
+    });
+  }
   // Import old PostgreSQL exclusions once. Subsequent changes belong to the shared Redis set.
   importLegacyIgnoredUsers(ids:string[]):Promise<unknown> {
     return this.redis(client=>client.eval(`
@@ -88,13 +154,9 @@ export class LimiterControlService {
       return 1`,2,'panel:settings-base-v1','config:overrides',...Object.entries(values).flat()));
   }
   async applySettings(values:Record<string,string>):Promise<void> {
+    if(values.ACTION_MODE==='auto')await this.restoreStorage();
     if(await this.health()){await this.call('PUT','/settings',values);return;}
     await this.redis(async client=>{
-      if(values.ACTION_MODE==='auto'){
-        const [aof,rdb]=await Promise.all([client.config('GET','appendonly'),client.config('GET','save')]);
-        if(!(Array.isArray(aof)&&aof.includes('yes')||Array.isArray(rdb)&&rdb.some(v=>typeof v==='string'&&/\d+\s+\d+/.test(v))))
-          throw new BadRequestException('Автоблокировка требует сохраняемого хранилища Limiter (AOF или RDB)');
-      }
       // The engine validates the entire resulting config again on startup.
       const result=await client.multi().del('config:overrides').hset('config:overrides',values).exec();
       if(!result||result.some(([error])=>error))throw new Error('Settings transaction failed');
@@ -107,14 +169,18 @@ export class LimiterControlService {
       const result:Record<string,LimiterUserState>={};
       if(!unique.length)return result;
       const pipe=client.pipeline();
-      for(const id of unique){pipe.sismember('whitelist',id);pipe.ttl('whitelist:temp:'+id);pipe.zscore('restore:queue',id);}
-      const rows=await pipe.exec();
+      for(const id of unique){pipe.sismember('whitelist',id);pipe.ttl('whitelist:temp:'+id);}
+      // Queue scores can be worker lease/retry times, not the actual deadline.
+      const [rows,timers]=await Promise.all([pipe.exec(),this.db.$queryRaw<{id:string;deadline:Date}[]>`
+        SELECT t_id::text AS id,limiter_restore_at AS deadline FROM users
+        WHERE limiter_restore_at IS NOT NULL AND t_id=ANY(${unique.map(id=>BigInt(id))}::bigint[])`]);
+      const deadlines=new Map(timers.map(t=>[t.id,t.deadline.toISOString()]));
       if(!rows||rows.some(([error])=>error))throw new Error('State lookup failed');
       for(let i=0;i<unique.length;i++){
-        const permanent=Number(rows[i*3][1])===1,ttl=Number(rows[i*3+1][1]),restore=rows[i*3+2][1];
+        const permanent=Number(rows[i*2][1])===1,ttl=Number(rows[i*2+1][1]);
         result[unique[i]]={ignored:permanent||ttl>0,permanentIgnore:permanent,
           ignoredUntil:ttl>0?new Date(Date.now()+ttl*1000).toISOString():null,
-          restoreAt:restore!==null?new Date(Number(restore)*1000).toISOString():null};
+          restoreAt:deadlines.get(unique[i])??null};
       }
       return result;
     });

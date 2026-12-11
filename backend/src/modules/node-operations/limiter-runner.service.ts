@@ -86,18 +86,12 @@ export class LimiterRunnerService implements OnApplicationBootstrap, OnApplicati
     if(password)url.password=password;
     return {url:url.toString(),options:{host:host.replace(/^\[|\]$/g,''),port,password,db:8}};
   }
-  private async checkValkey(auto:boolean,options:RedisOptions):Promise<void>{
+  private async checkValkey(options:RedisOptions):Promise<void>{
     if(options.path&&!existsSync(options.path))throw new Error('Configured Valkey Unix socket is missing in remnawave container');
     const client=new Redis({...options,lazyConnect:true,maxRetriesPerRequest:1,connectTimeout:3000,retryStrategy:()=>null});
     client.on('error',()=>{});
     try{
       await client.connect();await client.ping();
-      if(auto){
-        const [aof,rdb]=await Promise.all([client.config('GET','appendonly'),client.config('GET','save')]);
-        const persistent=Array.isArray(aof)&&aof.includes('yes')||
-          Array.isArray(rdb)&&rdb.some(x=>typeof x==='string'&&/\b\d+\s+\d+\b/.test(x));
-        if(!persistent)throw new Error('Automatic blocking requires durable Valkey: enable AOF or RDB. Manual mode can run without persistence.');
-      }
     }finally{client.disconnect();}
   }
   private environment(settings:Record<string,string>,redisUrl:string):NodeJS.ProcessEnv{
@@ -127,6 +121,8 @@ export class LimiterRunnerService implements OnApplicationBootstrap, OnApplicati
     this.processing=true;
     try{
       const config=(await this.limiter.runtimeConfig()).response;
+      // Repair DB 8 after a cache restart, also when only restores are running.
+      await this.control.syncRestoreQueue();
       let restoreOnly=false;
       if(!config.enabled){
         // Close all disable admission, drain ongoing timer writes, then inspect
@@ -156,7 +152,7 @@ export class LimiterRunnerService implements OnApplicationBootstrap, OnApplicati
         this.restoring=restoreOnly;
         await this.limiter.heartbeat(this.ready||restoreOnly?undefined:'Limiter запускается или не отвечает',this.lastCheck);return;
       }
-      await this.checkValkey(config.enabled&&(config.mode??config.env.ACTION_MODE)==='auto',redis.options);
+      await this.checkValkey(redis.options);
       mkdirSync(join(this.dir,'geoip'),{recursive:true});
       const started=await this.limiter.withRuntimeChange(async()=>{
       if(this.child){

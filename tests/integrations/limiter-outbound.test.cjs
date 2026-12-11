@@ -1,11 +1,14 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const {createHash,createHmac}=require('node:crypto');
-const {createSourceLoader}=require('./source-loader.cjs');
+const {appRequire,createSourceLoader}=require('./source-loader.cjs');
 const load=createSourceLoader({
   '@common/database/prisma.service':{PrismaService:class{}},
 });
 const {LimiterOutboundWebhookService}=load('src/modules/node-operations/limiter-outbound-webhook.service.ts');
+const {ForkWebhooksService}=load('src/modules/squad-quotas/fork-webhooks.service.ts');
+const {WebhookLoggerQueueProcessor}=load('src/queue/notifications/webhook-logger/webhook-logger.processor.ts');
+const {of}=appRequire('rxjs');
 const URL='https://hooks.example.org/api/limiter';
 const SECRET='super-secret-for-ci-test-at-least-32-chars';
 function withConfig(t,url=URL){
@@ -25,7 +28,17 @@ function fixture(rows=[]){
     $executeRaw:async(strings,...params)=>{writes.push({query:strings.join('?'),params});return 1;},
     $queryRaw:async()=>{reads++;return rows;},
   };
-  return {service:new LimiterOutboundWebhookService(db),writes,getReads:()=>reads};
+  const delivered=[];
+  const config={get:key=>key==='WEBHOOK_ENABLED'?process.env[key]==='true':process.env[key]};
+  const processor=new WebhookLoggerQueueProcessor({
+    post(url,body,{headers}){delivered.push([url,{body,headers}]);return of({status:200});},
+  },config);
+  const webhooks=new ForkWebhooksService(config,{isEnabled:()=>true},{
+    async sendWebhooks(payload,urls){
+      for(const url of urls)await processor.handleSendWebhook({data:{...payload,url}});
+    },
+  });
+  return {service:new LimiterOutboundWebhookService(db,webhooks),writes,delivered,getReads:()=>reads};
 }
 test('enqueue requires the panel webhook configuration',async t=>{
   const f=fixture();
@@ -46,11 +59,8 @@ test('configured outgoing webhook stores an event key and never persists signing
 });
 test('outbox delivers with Remnawave signature and records success',async t=>{
   withConfig(t);
-  const delivered=[];
-  const oldFetch=global.fetch;
-  global.fetch=async(...args)=>{delivered.push(args);return {ok:true,status:200}};
-  t.after(()=>{global.fetch=oldFetch});
   const f=fixture([row()]);
+  const {delivered}=f;
   await f.service.deliver();
   assert.equal(delivered.length,1);
   assert.equal(delivered[0][0],URL);
@@ -63,11 +73,8 @@ test('outbox delivers with Remnawave signature and records success',async t=>{
 });
 test('a destination change cannot forward previously queued IP-bearing events',async t=>{
   withConfig(t,'https://another.example.org/event');
-  const delivered=[];
-  const oldFetch=global.fetch;
-  global.fetch=async(...args)=>{delivered.push(args);return {ok:true,status:200}};
-  t.after(()=>{global.fetch=oldFetch});
   const f=fixture([row()]);
+  const {delivered}=f;
   await f.service.deliver();
   assert.equal(delivered.length,0);
   assert.match(f.writes.map(w=>w.query).join(' '),/last_error=/);

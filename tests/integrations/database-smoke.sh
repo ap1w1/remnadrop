@@ -78,9 +78,10 @@ docker network create --internal "$NETWORK" >/dev/null
 docker run -d --name "$DATABASE" --network "$NETWORK" --env-file "$ENV_FILE" \
   --mount type=tmpfs,destination=/var/lib/postgresql,tmpfs-size=536870912 \
   postgres:18.4 >/dev/null
+# Match the stock Remnawave configuration, including disabled persistence.
 docker run -d --name "$REDIS" --network "$NETWORK" \
   --mount type=tmpfs,destination=/data,tmpfs-size=134217728 \
-  valkey/valkey:8.1-alpine valkey-server --save '' --appendonly yes --appendfsync always >/dev/null
+  valkey/valkey:8.1-alpine valkey-server --save '' --appendonly no >/dev/null
 
 for attempt in $(seq 1 40); do
   if docker exec "$DATABASE" pg_isready -U smoke -d remnadrop_smoke -t 2 >/dev/null 2>&1 \

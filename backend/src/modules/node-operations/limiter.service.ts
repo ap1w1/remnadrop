@@ -134,6 +134,7 @@ export class LimiterService {
    try{return await operation();}finally{release();}
  }
  async withRuntimeChange<T>(operation:()=>Promise<T>):Promise<T>{return this.serialized(operation);}
+ async checkRestoreStorage(){await this.control.restoreStorage();}
  // Runtime admission and saved enabled state change under the same process lock.
  async activateStartup(){return this.serialized(async()=>{
    const cfg=(await this.settings()).response,health=await this.control.health();

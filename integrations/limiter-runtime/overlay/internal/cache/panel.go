@@ -83,9 +83,4 @@ func (c *Cache) SavePanelActionResult(ctx context.Context,id,fingerprint string,
 	return c.client.Set(ctx,"panel:action:"+id,raw,24*time.Hour).Err()
 }
 
-func (c *Cache) PanelPersistence(ctx context.Context) (bool,error) {
-	aof,err:=c.client.ConfigGet(ctx,"appendonly").Result();if err!=nil{return false,err}
-	rdb,err:=c.client.ConfigGet(ctx,"save").Result();if err!=nil{return false,err}
-	return aof["appendonly"]=="yes"||rdb["save"]!="",nil
-}
 func (c *Cache) PanelPendingRestores(ctx context.Context)(int64,error){return c.client.ZCard(ctx,keyRestoreQ).Result()}

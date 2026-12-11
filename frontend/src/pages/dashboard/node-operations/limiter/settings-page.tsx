@@ -48,7 +48,9 @@ export function LimiterSettingsPage(){
       {number('autoRestoreMinutes','Срок автоматической блокировки, минут',0,525600,'0 — до ручного включения подписки.')}
       {number('ignoreDurationMinutes','Срок игнорирования по умолчанию, минут',0,525600,'Для кнопок Telegram и быстрого выбора срока. 0 — постоянное исключение.')}
      </SimpleGrid>
-     {settings.mode==='auto'&&<Alert color="orange">После достижения порога повторений Limiter отключает подписку. Временная блокировка заканчивается автоматически, пока проверка включена.</Alert>}
+     {settings.mode==='auto'&&<Alert color={settings.autoRestoreMinutes?'orange':'red'}>{settings.autoRestoreMinutes
+       ? `При достижении порога нарушений Limiter отключит подписку на ${settings.autoRestoreMinutes} мин. Срок сохранится при перезапуске панели.`
+       : 'При достижении порога нарушений Limiter отключит подписку бессрочно. Вернуть доступ можно будет вручную.'}</Alert>}
      {toggle('softWarnings','Показывать мягкие предупреждения','События о превышении лимита в пределах допуска, без блокировки.')}
     </Stack></Card>
     <Card withBorder radius="md" p="md"><Stack gap="md"><Title order={4}>Подсчёт устройств</Title><SimpleGrid cols={{base:1,sm:2}} style={{alignItems:'end'}}>

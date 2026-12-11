@@ -41,6 +41,11 @@ export class LimiterBridgeController {
    private readonly users:UsersService,private readonly limiter:LimiterService){}
  @Get('runtime')
  runtime(){return this.limiter.runtimeConfig();}
+ @Get('restore-storage')
+ async restoreStorage(){
+   await this.limiter.checkRestoreStorage();
+   return {response:{ready:true}};
+ }
  @Post('heartbeat')
  @HttpCode(200)
  heartbeat(@Body() body:{error?:string}){return this.limiter.heartbeat(body?.error);}
@@ -79,10 +84,12 @@ export class LimiterBridgeController {
  }
  @Post('api/users/:userId/actions/disable')
  @HttpCode(200)
- async disable(@Param('userId') userId:string){
+ async disable(@Param('userId') userId:string,@Query('minutes') minutes?:string,@Query('automatic') automatic?:string){
+   if(typeof minutes!=='string'||!/^(0|[1-9]\d{0,5})$/.test(minutes)||Number(minutes)>525600||
+      (automatic!=='true'&&automatic!=='false'))throw new BadRequestException('Invalid Limiter block parameters');
    const u=await this.db.users.findUnique({where:{tId:numericId(userId)},select:{uuid:true}});
    if(!u)throw new NotFoundException();
-   const result=await this.users.disableUser(u.uuid);
+   const result=await this.users.disableUser(u.uuid,{minutes:Number(minutes),automatic:automatic==='true'});
    // The pinned Go client recognises A029/A030 in a 400 response. Preserve
    // these results from the operation itself, including concurrent changes;
    // an initial status check would lose that distinction for restore timers.
@@ -92,10 +99,11 @@ export class LimiterBridgeController {
  }
  @Post('api/users/:userId/actions/enable')
  @HttpCode(200)
- async enable(@Param('userId') userId:string){
+ async enable(@Param('userId') userId:string,@Query('restore') restore?:string){
+   if(restore!==undefined&&restore!=='true')throw new BadRequestException('Invalid Limiter restore flag');
    const u=await this.db.users.findUnique({where:{tId:numericId(userId)},select:{uuid:true}});
    if(!u)throw new NotFoundException();
-   const result=await this.users.enableUser(u.uuid);
+   const result=await this.users.enableUser(u.uuid,restore==='true');
    if(!result.isOk)throw new BadRequestException({statusCode:400,code:result.code,
      message:result.message??'Unable to enable user'});
    return {response:{success:true}};

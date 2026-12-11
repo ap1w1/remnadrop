@@ -1,7 +1,7 @@
 // Run with Node 24+: node --test tests/limiter-runtime.cjs
 // Exercise the actual TS methods with transport/process boundaries mocked.
 const { readFileSync } = require('node:fs');
-const { join, resolve } = require('node:path');
+const { join, resolve, posix } = require('node:path');
 const { stripTypeScriptTypes } = require('node:module');
 const { createHash } = require('node:crypto');
 const { EventEmitter } = require('node:events');
@@ -28,16 +28,14 @@ function harness(env = {}, spawnError = null) {
     TELEGRAM_CHAT_ID: '123', TELEGRAM_ADMIN_IDS: '123',
   } };
   const files = new Set(['/usr/local/bin/remnawave-limiter']);
-  if (env.REDIS_SOCKET) files.add(resolve(env.REDIS_SOCKET));
-  const redisState = { persistent: false };
+  if (env.REDIS_SOCKET) files.add(posix.resolve(env.REDIS_SOCKET));
+  const redisState = { syncs:0, storageAvailable:true };
   class FakeRedis {
     constructor(options) { this.options = options; redisClients.push(this); }
     on() {}
     async connect() {}
     async ping() { return 'PONG'; }
-    async config(_action, key) {
-      return [key, key === 'appendonly' && redisState.persistent ? 'yes' : ''];
-    }
+    async config() { throw new Error('Redis CONFIG is unavailable'); }
     disconnect() { this.disconnected = true; }
   }
   class Logger { log() {} warn() {} error() {} debug() {} }
@@ -52,7 +50,7 @@ function harness(env = {}, spawnError = null) {
   const { LimiterRunnerService } = loadSource(
     'backend/src/modules/node-operations/limiter-runner.service.ts',
     ['LimiterRunnerService'], {
-      Logger, Redis: FakeRedis, createHash, join, resolve, URL, Buffer,
+      Logger, Redis: FakeRedis, createHash, join:posix.join, resolve:posix.resolve, URL, Buffer,
       process: { env }, existsSync: path => files.has(path), mkdirSync() {},
       setTimeout(fn, delay) { timerDelays.push(delay);const t = setTimeout(fn, Math.min(delay, 5)); t.unref(); return t; },
       clearTimeout, setInterval, clearInterval,
@@ -64,6 +62,7 @@ function harness(env = {}, spawnError = null) {
     },
   );
   const control = { socketPath:'/var/lib/remnawave/limiter/control.sock',ready:true,pauseReason:'',pending:0,expected:false,
+    async syncRestoreQueue(){redisState.syncs++;if(!redisState.storageAvailable)throw new Error('No restore storage');},
     setProcessExpected(value){this.expected=value;},isProcessExpected(){return this.expected;},
     async health(){return {ready:this.ready,pauseReason:this.pauseReason,lastCheck:'2026-11-22T19:00:00.000Z'};},
     async pause(){this.ready=false;this.pauseReason='stopping';return {paused:true,pendingRestores:this.pending};},
@@ -137,16 +136,19 @@ test('a configured missing socket is not silently replaced with another Redis', 
   assert.match(h.heartbeats.at(-1), /socket is missing/);
 });
 
-test('automatic mode requires persistence on the chosen Redis', async () => {
+test('automatic mode requires durable deadlines but no Redis CONFIG access, even after restart', async () => {
   const h = harness({ REDIS_HOST: 'redis', REDIS_PORT: '6379' });
   h.config.mode = 'auto';
+  h.redisState.storageAvailable = false;
   await h.runner.tick();
   assert.equal(h.children.length, 0);
-  assert.match(h.heartbeats.at(-1), /requires durable Valkey/);
+  assert.match(h.heartbeats.at(-1), /No restore storage/);
+  h.redisState.storageAvailable = true;
+  await h.runner.tick();
   assert.equal(h.redisClients[0].disconnected, true);
-  h.redisState.persistent = true;
   await h.runner.tick();
   assert.equal(h.children.length, 1);
+  assert.equal(h.redisState.syncs, 3);
 });
 
 test('spawn failure is not reported as a running process or successful heartbeat', async () => {
