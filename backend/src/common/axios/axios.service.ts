@@ -46,6 +46,7 @@ export class AxiosService {
 
     public axiosInstance: AxiosInstance;
     private mtlsOptions: IMtlsOptions;
+    private nodeAuthReady?: Promise<void>;
     private readonly socksAgentCache = new Map<string, MtlsSocksProxyAgent>();
     private readonly fallbackAgents = new WeakMap<object, MtlsSocksProxyAgent>();
     private readonly triedBackup = new WeakSet<object>();
@@ -74,7 +75,17 @@ export class AxiosService {
         });
     }
 
-    public async setJwt() {
+    public setJwt(): Promise<void> {
+        // API and scheduler can probe node IPs without running the processor bootstrap.
+        // Concurrent probes share one initialization. A failed key lookup can be retried.
+        this.nodeAuthReady ??= this.configureNodeAuth().catch((error) => {
+            this.nodeAuthReady = undefined;
+            throw error;
+        });
+        return this.nodeAuthReady;
+    }
+
+    private async configureNodeAuth(): Promise<void> {
         try {
             const result = await this.commandBus.execute(new GetNodeJwtCommand());
 
@@ -395,8 +406,9 @@ export class AxiosService {
     public async probeNodeCertificate(
         opts: INodeConnectionOpts,
     ): Promise<{ fingerprint: string | null; error: string | null }> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(GetSystemStatsCommand.url, opts);
         try {
+            await this.setJwt();
+            const { url, httpsAgent } = this.resolveAgentAndUrl(GetSystemStatsCommand.url, opts);
             const response = await this.axiosInstance.get<GetSystemStatsCommand.Response>(url, {
                 timeout: 10_000,
                 httpsAgent,

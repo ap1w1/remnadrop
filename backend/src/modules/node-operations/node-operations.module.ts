@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
+import { AxiosModule } from '@common/axios';
 import { UsersModule } from '@modules/users/users.module';
 import { SubscriptionTemplateModule } from '@modules/subscription-template/subscription-template.module';
 import { SquadQuotasModule } from '@modules/squad-quotas/squad-quotas.module';
@@ -24,7 +25,7 @@ import { LimiterBridgeController, LimiterBridgeGuard } from './limiter-bridge.co
 import { LimiterWebhookController } from './limiter-webhook.controller';
 
 @Module({
-  imports:[CqrsModule,UsersModule,SubscriptionTemplateModule,SquadQuotasModule],
+  imports:[CqrsModule,AxiosModule,UsersModule,SubscriptionTemplateModule,SquadQuotasModule],
   providers:[DpiCheckerService,DpiCredentialsService,NodeIpService,CloudflareDnsService,AutomationsService,LimiterBridgeSecretsService,LimiterService,LimiterOutboundWebhookService,LimiterCredentialsService,LimiterRunnerService,LimiterControlService,LimiterBridgeGuard],
   controllers:[DpiCheckerController,NodeIpController,AutomationsController,LimiterController,CloudflareDnsController,CloudflareDnsWebhookController,DiskMetricsController,LimiterBridgeController,LimiterWebhookController],
 })
