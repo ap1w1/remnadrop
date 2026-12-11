@@ -42,7 +42,6 @@ type panelStore interface {
 	PanelWhitelist(context.Context)([]string,error)
 	PanelActionResult(context.Context,string)(string,error)
 	SavePanelActionResult(context.Context,string,string,any)error
-	PanelPersistence(context.Context)(bool,error)
 	PanelPendingRestores(context.Context)(int64,error)
 }
 type panelControl struct {
@@ -66,10 +65,8 @@ func newPanelActionHandler(original telegram.ActionHandler,c *cache.Cache,cfg *c
 			release,ok:=panelbridge.BeginDisable();if !ok{return errors.New(i18n.T("error.panel.paused"))}
 			defer release()
 		}
-		if a.Name=="disable_temp" {
-			persistent,err:=c.PanelPersistence(ctx)
-			if err!=nil{return err}
-			if !persistent{return errors.New(i18n.T("error.panel.temporary_block_persistence"))}
+		if a.Name=="disable_temp" && !panelbridge.RestoreStorageAvailable(ctx) {
+			return errors.New(i18n.T("error.panel.restore_storage_unavailable"))
 		}
 		if a.Name=="ignore_temp" {
 			states,err:=c.PanelStates(ctx,[]int64{a.UserID});if err!=nil{return err}
@@ -114,10 +111,6 @@ func (p *panelControl) ServeHTTP(w http.ResponseWriter,r *http.Request) {
 		var values map[string]string
 		if !p.decode(w,r,&values){return}
 		if len(values)>40 {p.fail(w,400,i18n.T("error.panel.too_many_settings"));return}
-		if values["ACTION_MODE"]=="auto" {
-			persistent,err:=p.store.PanelPersistence(ctx)
-			if err!=nil||!persistent {p.fail(w,400,i18n.T("error.panel.auto_mode_persistence"));return}
-		}
 		if err:=p.settings.ApplyMany(ctx,values);err!=nil {p.fail(w,400,err.Error());return}
 		p.ok(w,p.settings.Items())
 	case r.Method==http.MethodPost&&r.URL.Path=="/settings/reset":

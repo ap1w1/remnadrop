@@ -445,6 +445,34 @@ export class UsersRepository {
         return await this.findUniqueByCriteria({ tId }, { activeInternalSquads: true });
     }
 
+    // Keep ownership of the block on the user row. Only a deliberate manual
+    // action may change an existing timer or convert it to a permanent block.
+    public async disableForLimiter(uuid: string, minutes: number, automatic: boolean): Promise<boolean> {
+        const changed = await this.prisma.tx.$executeRaw`
+            UPDATE users SET status = 'DISABLED',
+                limiter_restore_at = CASE WHEN ${minutes}::int > 0
+                    THEN date_trunc('second', now()) + ${minutes}::int * interval '1 minute' END
+            WHERE uuid = ${uuid}::uuid AND (status = 'ACTIVE' OR (
+                NOT ${automatic}::boolean AND status = 'DISABLED' AND limiter_restore_at IS NOT NULL
+            ))`;
+        return changed === 1;
+    }
+
+    // The Redis queue only wakes the worker. A stale lease must never override
+    // a newer block, expiry or global traffic limit.
+    public async restoreForLimiter(uuid: string): Promise<boolean> {
+        const rows = await this.prisma.tx.$queryRaw<{ status: TUsersStatus }[]>`
+            UPDATE users u SET limiter_restore_at = NULL, status = CASE
+                WHEN u.expire_at <= (now() AT TIME ZONE 'UTC') THEN 'EXPIRED'
+                WHEN u.traffic_limit_bytes > 0 AND t.used_traffic_bytes >= u.traffic_limit_bytes THEN 'LIMITED'
+                ELSE 'ACTIVE' END
+            FROM user_traffic t
+            WHERE t.t_id = u.t_id AND u.uuid = ${uuid}::uuid
+                AND u.status = 'DISABLED' AND u.limiter_restore_at <= now()
+            RETURNING u.status`;
+        return rows[0]?.status === USERS_STATUS.ACTIVE;
+    }
+
     public async updateUserStatus(uuid: string, status: TUsersStatus): Promise<boolean> {
         const result = await this.qb.kysely
             .updateTable('users')

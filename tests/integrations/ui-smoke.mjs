@@ -438,6 +438,22 @@ try {
   await capture('limiter-telegram-duplication');
   });
 
+  await scenario('limiter-auto', async () => {
+    await page.goto(origin + '/dashboard/tools/limiter/settings');
+    const mode = page.getByRole('combobox', { name: 'Режим', exact: true });
+    await mode.click();
+    await page.getByRole('option', { name: /^Автоматический/ }).click();
+    await visible(page.getByText(/отключит подписку на 1440 мин/));
+    await page.getByRole('button', { name: 'Сохранить настройки', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Включить', exact: true }).click();
+    await visible(page.getByText(/^Настройки сохранены/));
+    assert(calls.some(call => call.pathname === '/api/limiter/settings' && call.method === 'PUT' &&
+      call.body.mode === 'auto' && call.body.enabled && call.body.autoRestoreMinutes === 1440));
+    await page.reload();
+    await visible(page.getByText(/отключит подписку на 1440 мин/));
+    assert.match(await mode.inputValue(), /^Автоматический/);
+  });
+
   await scenario('automations', async () => {
   await page.goto(origin + '/dashboard/management/automations');
   await visible(page.getByRole('heading', { name: 'Автоматизации', exact: true }));

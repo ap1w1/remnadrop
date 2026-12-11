@@ -19,11 +19,29 @@ function fixture(result, found = true) {
     return found ? { uuid: USER } : null;
   } } };
   const users = {
-    disableUser: async id => { calls.push(['disable', id]); return result; },
-    enableUser: async id => { calls.push(['enable', id]); return result; },
+    disableUser: async (id, block) => { calls.push(['disable', id, block]); return result; },
+    enableUser: async (id, restore) => { calls.push(['enable', id, restore]); return result; },
   };
   return { calls, bridge: new LimiterBridgeController(db, {}, users, {}) };
 }
+const invoke = (bridge, action, id) => action === 'disable' ? bridge.disable(id, '0', 'false') : bridge.enable(id);
+const expected = action => [[action, USER, action === 'disable' ? {minutes:0,automatic:false} : false]];
+
+test('bridge requires explicit block parameters and distinguishes automatic restores', async () => {
+  const {bridge, calls} = fixture({isOk:true});
+  for (const pair of [[], ['1.5','false'], ['-1','true'], ['525601','true'], ['0','yes'], [['1'],'false']]) {
+    await assert.rejects(bridge.disable('42', ...pair), error => error.getStatus() === 400);
+  }
+  await assert.rejects(bridge.enable('42', '1'), error => error.getStatus() === 400);
+  await bridge.disable('42', '15', 'true');
+  await bridge.disable('42', '60', 'false');
+  await bridge.enable('42', 'true');
+  assert.deepEqual(calls, [
+    ['disable', USER, { minutes:15, automatic:true }],
+    ['disable', USER, { minutes:60, automatic:false }],
+    ['enable', USER, true],
+  ]);
+});
 
 test('bridge preserves A029/A030 after a concurrent desired-state change for Go restore semantics', async () => {
   // The user lookup can precede a concurrent action. Use the actual operation's
@@ -33,29 +51,29 @@ test('bridge preserves A029/A030 after a concurrent desired-state change for Go 
     ['enable', 'A030', 'User already enabled'],
   ]) {
     const {bridge, calls} = fixture({isOk:false, code, message});
-    await assert.rejects(bridge[action]('42'), error => {
+    await assert.rejects(invoke(bridge,action,'42'), error => {
       assert.equal(error.getStatus(), 400);
       assert.deepEqual(error.getResponse(), {statusCode:400, code, message});
       // This is the exact check in pinned Go api.hasPanelError.
       assert.ok(JSON.stringify(error.getResponse()).includes('"'+code+'"'));
       return true;
     });
-    assert.deepEqual(calls, [[action, USER]]);
+    assert.deepEqual(calls, expected(action));
   }
 });
 
 test('bridge keeps successful enable/disable responses and actual user UUID targeting', async () => {
   for (const action of ['disable', 'enable']) {
     const {bridge, calls} = fixture({isOk:true,response:{uuid:USER}});
-    assert.deepEqual(await bridge[action]('42'), {response:{success:true}});
-    assert.deepEqual(calls, [[action, USER]]);
+    assert.deepEqual(await invoke(bridge,action,'42'), {response:{success:true}});
+    assert.deepEqual(calls, expected(action));
   }
 });
 
 test('bridge does not reinterpret a real operation failure as already enabled or disabled', async () => {
   for (const [action, code] of [['disable','A028'], ['enable','A031']]) {
     const {bridge} = fixture({isOk:false,code,message:'Operation failed'});
-    await assert.rejects(bridge[action]('42'), error => {
+    await assert.rejects(invoke(bridge,action,'42'), error => {
       assert.equal(error.getStatus(), 400);
       assert.equal(error.getResponse().code, code);
       assert.ok(!['A029','A030'].includes(error.getResponse().code));
@@ -67,9 +85,9 @@ test('bridge does not reinterpret a real operation failure as already enabled or
 test('deleted users and invalid numeric IDs never reach subscription actions', async () => {
   const {bridge, calls} = fixture({isOk:true}, false);
   for (const action of ['disable','enable']) {
-    await assert.rejects(bridge[action]('42'), error => error.getStatus()===404);
+    await assert.rejects(invoke(bridge,action,'42'), error => error.getStatus()===404);
     for (const value of ['-1','0','4.2','9007199254740992','../../users']) {
-      await assert.rejects(bridge[action](value), error => error.getStatus()===400);
+      await assert.rejects(invoke(bridge,action,value), error => error.getStatus()===400);
     }
   }
   assert.deepEqual(calls, []);

@@ -85,6 +85,8 @@ function legacyCredential() {
 async function prepareLegacy() {
   await migrationHistory(129);
   await assertSentinel();
+  // An explicit choice to stay off survives the later manual-startup migration.
+  await db.$executeRaw`UPDATE limiter_settings SET config='{"enabled":false}'::jsonb WHERE id=1`;
   const { token, key } = legacyCredential();
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
@@ -277,8 +279,42 @@ async function automationScopeSmoke(token) {
   console.log('PASS real node-scoped and full-scope API tokens cannot mutate or run administrator automation workflows');
 }
 
+async function checkRestoreAfterCacheLoss() {
+  const [{ id, deadline }] = await db.$queryRaw`
+    SELECT t_id::text AS id, limiter_restore_at AS deadline FROM users WHERE uuid=${sentinelUuid}::uuid`;
+  assert(deadline instanceof Date && deadline.getTime() > Date.now(), 'Missing PostgreSQL restore deadline');
+  // Connect only to this run's disposable Valkey, and remove just the fixture's timer.
+  const host = databaseUrl.hostname.replace(/-db$/, '-redis');
+  assert.equal(process.env.REDIS_HOST, host);
+  const Redis = appRequire('ioredis');
+  const redis = new Redis({ host, port: 6379, db: 8, maxRetriesPerRequest: 1, retryStrategy: () => null });
+  try {
+    assert.deepEqual(await redis.config('GET', 'appendonly'), ['appendonly', 'no']);
+    assert.deepEqual(await redis.config('GET', 'save'), ['save', '']);
+    assert.equal(await redis.zrem('restore:queue', id), 1);
+    for (let attempt = 0; attempt < 45; attempt++) {
+      await delay(1000);
+      const score = await redis.zscore('restore:queue', id);
+      if (score !== null) {
+        assert(Math.abs(Number(score) * 1000 - deadline.getTime()) < 5000, 'Recovered timer changed the deadline');
+        return;
+      }
+    }
+    assert.fail('Limiter did not recover its missing restore timer from PostgreSQL');
+  } finally { redis.disconnect(); }
+}
+
 async function limiterEngineSmoke(token) {
-  await request('/api/limiter/settings', { method: 'PUT', token, body: { enabled: true, mode: 'manual' } });
+  const saveMode = async mode => {
+    const saved = (await request('/api/limiter/settings', { method: 'PUT', token, body: { enabled: true, mode } })).response;
+    assert.equal(saved.enabled, true);
+    assert.equal(saved.mode, mode);
+  };
+  const checkRuntimeMode = async mode => {
+    const items = (await request('/api/limiter/settings/runtime', { token })).response;
+    assert.equal(items.find(item => item.Key === 'ACTION_MODE')?.Display, mode, 'Unexpected mode in the Go engine');
+  };
+  await saveMode('auto');
   let running;
   for (let attempt = 0; attempt < 80; attempt++) {
     running = (await request('/api/limiter/status', { token })).response;
@@ -286,6 +322,11 @@ async function limiterEngineSmoke(token) {
     await delay(1000);
   }
   assert.equal(running?.ready, true, 'Built Go Limiter did not become ready without Telegram');
+  await checkRuntimeMode('auto');
+  await saveMode('manual');
+  await checkRuntimeMode('manual');
+  await saveMode('auto');
+  await checkRuntimeMode('auto');
   const path = '/api/limiter/users/' + sentinelUuid + '/actions';
   const body = { action: 'ignore_temp', minutes: 360, requestId: randomUUID() };
   const first = (await request(path, { method: 'POST', token, body, expected: 201 })).response;
@@ -300,9 +341,12 @@ async function limiterEngineSmoke(token) {
   assert(!(await request('/api/limiter/ignored', { token })).response.some(user => user.uuid === sentinelUuid));
   await request(path, { method: 'POST', token, body: { action: 'disable_temp', minutes: 1440, requestId: randomUUID() }, expected: 201 });
   assert.equal((await db.users.findUnique({ where: { uuid: sentinelUuid } })).status, 'DISABLED');
+  await checkRestoreAfterCacheLoss();
   await request('/api/limiter/settings', { method: 'PUT', token, body: { enabled: false }, expected: 400 });
   await request(path, { method: 'POST', token, body: { action: 'enable', requestId: randomUUID() }, expected: 201 });
   await assertSentinel();
+  const [restored] = await db.$queryRaw`SELECT limiter_restore_at FROM users WHERE uuid=${sentinelUuid}::uuid`;
+  assert.equal(restored.limiter_restore_at, null, 'Manual enable left a stale PostgreSQL restore deadline');
   const actions = (await request('/api/limiter/actions', { token })).response;
   assert.equal(actions.filter(action => action.action === 'ignore_temp' && action.user_uuid === sentinelUuid).length, 1);
   assert(actions.some(action => action.action === 'disable_temp' && action.success));
@@ -316,7 +360,7 @@ async function limiterEngineSmoke(token) {
     await delay(1000);
   }
   assert.equal(running.running, false, 'Disabling Limiter must stop its child process');
-  console.log('PASS built Go engine without Telegram, shared temporary ignore/block/restore state, idempotency, audit and shutdown');
+  console.log('PASS Go Limiter auto startup and live switching without AOF/RDB, timer recovery, idempotency, audit and shutdown');
 }
 
 async function apiSmoke() {

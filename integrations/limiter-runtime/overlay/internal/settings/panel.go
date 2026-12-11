@@ -3,10 +3,10 @@ package settings
 import (
 	"context"
 	"errors"
-	"os"
 
 	"github.com/remnawave/limiter/internal/config"
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/panelbridge"
 )
 
 // ApplyMany validates one coherent configuration before atomically persisting it.
@@ -29,13 +29,10 @@ func (m *Manager) ApplyMany(ctx context.Context,values map[string]string)error {
 	return nil
 }
 
-// A Telegram setting change must pass the same persistence guard as the panel.
+// Check the merged settings once for the panel, Telegram, and resets.
 func (m *Manager) ensurePanelPersistence(ctx context.Context,cfg *config.Config)error {
-	if os.Getenv("REMNADROP_PANEL_CONTROL_SOCKET")==""||cfg.ActionMode!="auto" {return nil}
-	store,ok:=m.cache.(interface{PanelPersistence(context.Context)(bool,error)})
-	if !ok{return errors.New(i18n.T("error.panel.persistence_check_failed"))}
-	persistent,err:=store.PanelPersistence(ctx)
-	if err!=nil{return err}
-	if !persistent{return errors.New(i18n.T("error.panel.auto_block_persistence"))}
+	if panelbridge.Enabled() && cfg.ActionMode == "auto" && !panelbridge.RestoreStorageAvailable(ctx) {
+		return errors.New(i18n.T("error.panel.restore_storage_unavailable"))
+	}
 	return nil
 }

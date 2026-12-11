@@ -75,8 +75,50 @@ replace('internal/monitor/monitor.go','\t\tipPayloads[i] = webhook.IPPayload{','
 replace('internal/monitor/monitor.go','\t\tViolation: webhook.ViolationPayload{','\t\tViolation: webhook.ViolationPayload{\n\t\t\tConnectionCount: connectionCount,')
 replace('internal/monitor/monitor.go','\t\tm.webhook.Send(sendCtx, payload)','\t\tif panelbridge.Enabled() { payload.Evidence = m.collectEvidence(sendCtx, user.UserID, ips) }\n\t\tm.webhook.Send(sendCtx, payload)')
 
-for path in ['internal/monitor/monitor.go','internal/traffic/traffic.go','internal/hwidshare/hwidshare.go']:
+for path in ['internal/monitor/monitor.go','internal/traffic/traffic.go','internal/hwidshare/hwidshare.go','cmd/limiter/actions.go']:
     add_import(path,'github.com/remnawave/limiter/internal/panelbridge')
+
+# The private bridge commits the deadline with the disable. Redis remains the
+# working queue; only the monitor's restore loop may consume a due deadline.
+replace('internal/api/client.go',
+    '+"/actions/disable", nil)', '+"/actions/disable"+panelDisableQuery(ctx), nil)')
+replace('internal/api/client.go',
+    '+"/actions/enable", nil)', '+"/actions/enable"+panelRestoreQuery(ctx), nil)')
+replace('internal/monitor/monitor.go',
+    'm.api.DisableUser(ctx, user.UserID)',
+    'm.api.DisableUser(api.WithPanelDisable(ctx, cfg.AutoDisableDuration, true), user.UserID)')
+replace('internal/monitor/monitor.go',
+    '\tif err := m.api.EnableUser(ctx, userID); err != nil && !api.IsAlreadyEnabled(err) {',
+    '\terr = m.api.EnableUser(api.WithPanelRestore(ctx), userID)\n\talreadyEnabled := api.IsAlreadyEnabled(err)\n\tif err != nil && !alreadyEnabled {')
+replace('cmd/limiter/actions.go',
+    'panel.DisableUser(ctx, a.UserID); err != nil &&',
+    'panel.DisableUser(api.WithPanelDisable(ctx, 0, false), a.UserID); err != nil &&')
+replace('cmd/limiter/actions.go',
+    'panel.DisableUser(ctx, a.UserID); err != nil {',
+    'panel.DisableUser(api.WithPanelDisable(ctx, minutes, false), a.UserID); err != nil {')
+replace('cmd/limiter/actions.go',
+    '\t\t\t\tlogger.WithError(err).WithField("userID", a.UserID).Error(i18n.T("log.restore_timer_failed"))',
+    '''				if panelbridge.Enabled() {
+					logger.WithField("userID", a.UserID).Warn(i18n.T("log.panel_timer_deferred"))
+					return nil
+				}
+				logger.WithError(err).WithField("userID", a.UserID).Error(i18n.T("log.restore_timer_failed"))''')
+replace('internal/monitor/monitor.go',
+    '''			m.logger.WithError(err).WithFields(logrus.Fields{
+				"userID":      user.UserID,
+				"durationMin": cfg.AutoDisableDuration,
+			}).Error(i18n.T("log.restore_timer_missing"))
+			disabledFor = 0''',
+    '''			if panelbridge.Enabled() {
+				m.logger.WithField("userID", user.UserID).Warn(i18n.T("log.panel_timer_deferred"))
+			} else {
+				m.logger.WithError(err).WithFields(logrus.Fields{
+					"userID":      user.UserID,
+					"durationMin": cfg.AutoDisableDuration,
+				}).Error(i18n.T("log.restore_timer_missing"))
+				disabledFor = 0
+			}''')
+
 replace('internal/monitor/monitor.go',
     'func (m *Monitor) check(ctx context.Context) {',
     'func (m *Monitor) check(ctx context.Context) {\n\tif panelbridge.Paused() { return }')
@@ -106,7 +148,7 @@ replace('internal/monitor/monitor.go',
     '\tname := "disable"\n\tif disabledFor > 0 { name = "disable_temp" }\n\tpanelbridge.Emit(ctx, "action", user, map[string]any{"action":name,"minutes":disabledFor,"source":"auto","success":true})\n\ttext := telegram.FormatAutoAlert(user, ips, limit, disabledFor, violationCount, m.location, subnetGroups, cfg.SubnetGrouping, asnGroups, cfg.ASNGrouping, ev)')
 replace('internal/monitor/monitor.go',
     '\tm.logger.WithField("userID", userID).Info(i18n.T("log.user_restored"))',
-    '\tm.logger.WithField("userID", userID).Info(i18n.T("log.user_restored"))\n\tpanelbridge.Emit(ctx, "action", &api.CachedUser{UserID:userID}, map[string]any{"action":"enable","source":"restore","success":true})')
+    '\t// A030 from the bridge also covers stale timers. The lease is already cleared.\n\tif panelbridge.Enabled() && alreadyEnabled { return }\n\tm.logger.WithField("userID", userID).Info(i18n.T("log.user_restored"))\n\tpanelbridge.Emit(ctx, "action", &api.CachedUser{UserID:userID}, map[string]any{"action":"enable","source":"restore","success":true})')
 
 # Telegram settings and resets share the same durability requirement as panel edits.
 replace('internal/settings/manager.go',

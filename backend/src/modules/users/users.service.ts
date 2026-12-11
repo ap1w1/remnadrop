@@ -418,7 +418,10 @@ export class UsersService {
         }
     }
 
-    public async disableUser(userUuid: string): Promise<TResult<UserEntity>> {
+    public async disableUser(
+        userUuid: string,
+        limiter?: { minutes: number; automatic: boolean },
+    ): Promise<TResult<UserEntity>> {
         try {
             const user = await this.userRepository.getPartialUserByUniqueFields(
                 { uuid: userUuid },
@@ -427,11 +430,20 @@ export class UsersService {
 
             if (!user) return fail(ERRORS.USER_NOT_FOUND);
 
-            if (user.status === USERS_STATUS.DISABLED) {
-                return fail(ERRORS.USER_ALREADY_DISABLED);
+            if (limiter) {
+                const changed = await this.userRepository.disableForLimiter(
+                    user.uuid, limiter.minutes, limiter.automatic,
+                );
+                if (!changed) {
+                    // A029 is treated as success by the manual temporary action.
+                    // Do not let it schedule a restore for a pre-existing permanent block.
+                    return fail(!limiter.automatic && limiter.minutes > 0
+                        ? ERRORS.DISABLE_USER_ERROR : ERRORS.USER_ALREADY_DISABLED);
+                }
+            } else {
+                if (user.status === USERS_STATUS.DISABLED) return fail(ERRORS.USER_ALREADY_DISABLED);
+                await this.userRepository.updateUserStatus(user.uuid, USERS_STATUS.DISABLED);
             }
-
-            await this.userRepository.updateUserStatus(user.uuid, USERS_STATUS.DISABLED);
 
             const updatedUser = await this.userRepository.findUniqueByCriteria({ uuid: user.uuid });
 
@@ -455,7 +467,7 @@ export class UsersService {
         }
     }
 
-    public async enableUser(userUuid: string): Promise<TResult<UserEntity>> {
+    public async enableUser(userUuid: string, limiterRestore = false): Promise<TResult<UserEntity>> {
         try {
             const user = await this.userRepository.getPartialUserByUniqueFields(
                 { uuid: userUuid },
@@ -464,11 +476,14 @@ export class UsersService {
 
             if (!user) return fail(ERRORS.USER_NOT_FOUND);
 
-            if (user.status === USERS_STATUS.ACTIVE) {
-                return fail(ERRORS.USER_ALREADY_ENABLED);
+            if (limiterRestore) {
+                if (!(await this.userRepository.restoreForLimiter(user.uuid))) {
+                    return fail(ERRORS.USER_ALREADY_ENABLED);
+                }
+            } else {
+                if (user.status === USERS_STATUS.ACTIVE) return fail(ERRORS.USER_ALREADY_ENABLED);
+                await this.userRepository.updateUserStatus(user.uuid, USERS_STATUS.ACTIVE);
             }
-
-            await this.userRepository.updateUserStatus(user.uuid, USERS_STATUS.ACTIVE);
 
             const updatedUser = await this.userRepository.findUniqueByCriteria({ uuid: user.uuid });
 
