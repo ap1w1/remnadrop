@@ -47,7 +47,14 @@ export class NodeHistoryService implements OnModuleInit, OnModuleDestroy {
                     rxTotal: system?.stats.interface?.rxTotal ?? null,
                     txTotal: system?.stats.interface?.txTotal ?? null,
                 };
-                const inserted=await this.db.$executeRaw`INSERT INTO node_metric_samples(node_uuid,sampled_at,metrics) VALUES (${node.uuid}::uuid,${at},${JSON.stringify(values)}::jsonb) ON CONFLICT DO NOTHING`;
+                // The node reports a one-second rate. Preserve it for live alerts, but
+                // measure historical throughput over the entire interval between counters.
+                const sample = {
+                    ...values,
+                    networkInterface: system?.stats.interface?.interface ?? null,
+                    systemUptime: system?.stats.uptime ?? null,
+                };
+                const inserted=await this.db.$executeRaw`INSERT INTO node_metric_samples(node_uuid,sampled_at,metrics) VALUES (${node.uuid}::uuid,${at},${JSON.stringify(sample)}::jsonb) ON CONFLICT DO NOTHING`;
                 if(inserted) await this.alerts.observe(node.uuid,values);
             }
             const retention=await this.retentionDays();
@@ -70,11 +77,45 @@ export class NodeHistoryService implements OnModuleInit, OnModuleDestroy {
             throw new BadRequestException(`Select 1–200 nodes and a period within the last ${retention} days`);
         }
         const bucket = Math.max(60, Math.ceil((end.getTime()-start.getTime())/1000/600/60)*60);
-        const columns = metrics.map(key => key === 'online'
-            ? Prisma.sql`(array_agg((metrics->>${key})::double precision ORDER BY sampled_at DESC) FILTER (WHERE metrics->>${key} IS NOT NULL))[1] AS "online"`
-            : Prisma.sql`avg((metrics->>${key})::double precision) AS ${Prisma.raw('"'+key+'"')}`);
-        const rows = await this.db.$queryRaw(Prisma.sql`SELECT node_uuid, to_timestamp(floor(extract(epoch from sampled_at)/${bucket})*${bucket}) AS time, ${Prisma.join(columns)} FROM node_metric_samples WHERE node_uuid IN (${Prisma.join(nodes.map(id=>Prisma.sql`${id}::uuid`))}) AND sampled_at >= ${start} AND sampled_at <= ${end} GROUP BY node_uuid, time ORDER BY time,node_uuid`);
         const where=Prisma.sql`node_uuid IN (${Prisma.join(nodes.map(id=>Prisma.sql`${id}::uuid`))})`;
+        const columns = metrics.map(key => {
+            const alias = Prisma.raw('"' + key + '"');
+            if (key === 'rx' || key === 'tx') {
+                const delta = Prisma.raw(key + '_delta');
+                const valid = Prisma.sql`elapsed > 0 AND ${delta} >= 0`;
+                return Prisma.sql`sum(${delta}) FILTER (WHERE ${valid})
+                    / nullif(sum(elapsed) FILTER (WHERE ${valid}), 0) AS ${alias}`;
+            }
+            if (key === 'online' || key === 'rxTotal' || key === 'txTotal') {
+                return Prisma.sql`(array_agg((metrics->>${key})::float8 ORDER BY sampled_at DESC)
+                    FILTER (WHERE metrics->>${key} IS NOT NULL))[1] AS ${alias}`;
+            }
+            return Prisma.sql`avg((metrics->>${key})::float8) AS ${alias}`;
+        });
+        // Include one preceding minute for the first delta, never in the output.
+        // Old samples lack uptime and interface metadata, but have byte counters.
+        const rows = await this.db.$queryRaw(Prisma.sql`
+            WITH readings AS (
+                SELECT node_uuid, sampled_at, metrics, lag(metrics) OVER w AS prior,
+                    sampled_at - lag(sampled_at) OVER w AS gap
+                FROM node_metric_samples
+                WHERE ${where} AND sampled_at >= ${new Date(start.getTime() - 60000)} AND sampled_at <= ${end}
+                WINDOW w AS (PARTITION BY node_uuid ORDER BY sampled_at)
+            ), intervals AS (
+                SELECT node_uuid, sampled_at, metrics,
+                    CASE WHEN gap = interval '1 minute'
+                        AND (metrics->>'networkInterface') IS NOT DISTINCT FROM (prior->>'networkInterface')
+                        THEN coalesce((metrics->>'systemUptime')::float8 - (prior->>'systemUptime')::float8,
+                                      extract(epoch FROM gap)::float8)
+                    END AS elapsed,
+                    (metrics->>'rxTotal')::float8 - (prior->>'rxTotal')::float8 AS rx_delta,
+                    (metrics->>'txTotal')::float8 - (prior->>'txTotal')::float8 AS tx_delta
+                FROM readings WHERE sampled_at >= ${start}
+            )
+            SELECT node_uuid, to_timestamp(floor(extract(epoch FROM sampled_at)/${bucket})*${bucket}) AS time,
+                ${Prisma.join(columns)}
+            FROM intervals GROUP BY node_uuid, time ORDER BY time, node_uuid
+        `);
         const alerts=await this.db.$queryRaw<{id:string;node_uuid:string;time:Date;metric:string;active:boolean}[]>(Prisma.sql`
             SELECT id,node_uuid,created_at AS time,metric,active
             FROM node_metric_alert_events WHERE ${where} AND created_at>=${start} AND created_at<=${end}

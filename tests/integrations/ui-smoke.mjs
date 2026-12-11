@@ -136,6 +136,15 @@ await context.route('**/*', async route => {
   if (pathname === '/api/auth/status') result = { isLoginAllowed: true, isRegisterAllowed: false, authentication: null, branding: { title: 'RemnaDrop', logoUrl: null } };
   else if (pathname === '/api/system/stats/recap') result = { thisMonth: { users: 240, traffic: '2199023255552' }, total: { users: 1200, nodes: 12, traffic: '21990232555520', nodesRam: '68719476736', nodesCpuCores: 48, distinctCountries: 6 }, version: '2.8.1', initDate: '2026-01-01T00:00:00.000Z' };
   else if (pathname === '/api/system/metadata') result = { version: '2.8.1', build: { time: now, number: 'ui-qa' }, git: { backend: { commitSha: 'ui-fixture', branch: 'qa', commitUrl: '' }, frontend: { commitSha: 'ui-fixture', commitUrl: '' } } };
+  else if (pathname === '/api/monitoring/retention') result = { days: 90 };
+  else if (pathname === '/api/monitoring/alerts') result = [];
+  else if (pathname === '/api/nodes/metrics/history') result = {
+    bucketSeconds: 180, retentionDays: 90, events: [],
+    rows: Array.from({ length: 10 }, (_, i) => ({
+      node_uuid: panelFixtures.node.uuid, time: new Date(Date.now() - (10 - i) * 180000).toISOString(),
+      online: i === 0 ? 310 : 325, rx: i === 0 ? 10000000 : 12500000, tx: 62500,
+    })),
+  };
   else if (pathname === '/api/cloudflare-dns/accounts') {
     if (method === 'POST') { result = { ...accounts[0], id: '10000000-0000-4000-8000-000000000009', name: body.name, zoneCount: 0 }; accounts.push(result); }
     else result = accounts;
@@ -292,6 +301,35 @@ async function scenario(name, run) {
 }
 
 try {
+  await scenario('monitoring-traffic', async () => {
+    await page.goto(origin + '/dashboard/management/monitoring');
+    await page.getByRole('button', { name: 'Выбрать все', exact: true }).click();
+    const metrics = page.getByRole('combobox', { name: 'Показатели на графике', exact: true });
+    for (const name of ['Исходящий трафик', 'Входящий трафик']) {
+      await metrics.fill(name);
+      await page.getByRole('option', { name, exact: true }).click();
+    }
+    await page.keyboard.press('Escape');
+    await page.locator('.recharts-line-curve').nth(2).waitFor({ state: 'attached' });
+    assert.equal(await page.locator('.recharts-yAxis').count(), 2);
+    await page.locator('.recharts-wrapper').hover();
+    const tooltip = page.locator('.recharts-tooltip-wrapper');
+    await visible(tooltip);
+    const text = await tooltip.innerText();
+    assert.match(text, /Онлайн, пользователей\s*325/);
+    assert.match(text, /Входящий трафик\s*100\s*Мбит\/с/);
+    assert.match(text, /Исходящий трафик\s*0,5\s*Мбит\/с/);
+    await noHorizontalOverflow();
+    await capture('monitoring-traffic');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'CSV', exact: true }).click(),
+    ]);
+    const [header, , row] = (await readFile(await download.path(), 'utf8')).split(/\r?\n/);
+    const columns = header.split(',');
+    assert.equal(row.split(',')[columns.indexOf('rx')], '12500000');
+    assert.equal(row.split(',')[columns.indexOf('tx')], '62500');
+  });
   await scenario('node-editor-layout', async () => {
     await page.goto(origin+'/dashboard/management/nodes');
     await page.getByText(panelFixtures.node.name,{exact:true}).first().click();

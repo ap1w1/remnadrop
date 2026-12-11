@@ -74,9 +74,9 @@ jobs:
         if: ${{ always() && !cancelled() && steps.package.outcome == 'success' }}
         run: |
           bash tests/integrations/database-smoke.sh remnadrop-integrations-qa
-      - name: Panel inbox, login and SSL regression tests
+      - name: Panel inbox, login, SSL, quota and monitoring regression tests
         run: |
-          docker run --rm --network none --entrypoint sh remnadrop-integrations-qa -ec 'node --test scripts/panel-events.test.cjs scripts/reality-key.test.cjs scripts/node-quota-usage.test.cjs scripts/node-quota-accounting.test.cjs'
+          docker run --rm --network none --entrypoint sh remnadrop-integrations-qa -ec 'node --test scripts/panel-events.test.cjs scripts/reality-key.test.cjs scripts/node-quota-usage.test.cjs scripts/node-quota-accounting.test.cjs scripts/node-history.test.cjs'
       - name: Agent unit tests
         run: |
           python3 -m unittest discover -s backup-agent -p 'test*.py' -v
