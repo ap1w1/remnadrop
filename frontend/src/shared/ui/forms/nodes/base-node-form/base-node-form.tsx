@@ -2,8 +2,9 @@ import { DeleteNodeFeature } from '@features/ui/dashboard/nodes/delete-node'
 import { ResetNodeTrafficFeature } from '@features/ui/dashboard/nodes/reset-node-traffic'
 import { RestartNodeButtonFeature } from '@features/ui/dashboard/nodes/restart-node-button'
 import { ToggleNodeStatusButtonFeature } from '@features/ui/dashboard/nodes/toggle-node-status-button'
-import { Button, CopyButton, Menu, px, SimpleGrid, Stack, Tabs } from '@mantine/core'
+import { Button, CopyButton, Menu, Modal, SimpleGrid, Stack } from '@mantine/core'
 import { UseFormReturnType } from '@mantine/form'
+import { useDisclosure } from '@mantine/hooks'
 import {
     GetNodePluginsCommand,
     GetOneNodeCommand,
@@ -15,16 +16,17 @@ import { motion } from 'framer-motion'
 import { t } from 'i18next'
 import { ReactNode } from 'react'
 import { PiFloppyDiskDuotone } from 'react-icons/pi'
-import { TbCopy, TbDots } from 'react-icons/tb'
+import { TbCopy, TbDots, TbRouter } from 'react-icons/tb'
 
 import { useIsMobile } from '@shared/hooks'
 import { ModalFooter } from '@shared/ui/modal-footer'
+import { BaseOverlayHeader } from '@shared/ui/overlays/base-overlay-header'
 
 import { NodeConfigProfilesCard } from './node-config-profiles.card'
 import { NodeConsumptionCard } from './node-consumption.card'
+import { NodeIpPoolCard } from './node-ip-pool.card'
 import { NodeTrackingAndBillingCard } from './node-tracking-and-billing.card'
 import { NodeVitalsCard } from './node-vitals.card'
-import { NodeIpPoolCard } from './node-ip-pool.card'
 
 const MotionWrapper = motion.div
 const MotionStack = motion.create(Stack)
@@ -73,15 +75,11 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
     } = props
 
     const isMobile = useIsMobile()
+    const [ipOpened, ipModal] = useDisclosure(false)
+    const footerSize = isMobile ? 'sm' : 'md'
 
     return (
         <>
-            <Tabs defaultValue="settings" keepMounted={false}>
-                <Tabs.List mb="md">
-                    <Tabs.Tab value="settings">Основные настройки</Tabs.Tab>
-                    <Tabs.Tab value="ip">Управление IP</Tabs.Tab>
-                </Tabs.List>
-                <Tabs.Panel value="settings">
             {isMobile ? (
                 <MotionStack
                     animate="visible"
@@ -127,7 +125,12 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
                     />
                 </MotionStack>
             ) : (
-                <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" verticalSpacing="md" style={{ width: "100%", alignItems: "start" }}>
+                <SimpleGrid
+                    cols={{ base: 1, lg: 2 }}
+                    spacing="md"
+                    verticalSpacing="md"
+                    style={{ width: '100%', alignItems: 'start' }}
+                >
                     {/* Left Side */}
                     <MotionStack
                         animate="visible"
@@ -150,7 +153,6 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
                             nodeUuid={node.uuid}
                             pubKey={pubKey}
                         />
-
                     </MotionStack>
 
                     {/* Right Side */}
@@ -181,23 +183,49 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
                             form={form}
                             motionWrapper={MotionWrapper}
                         />
-                        </MotionStack>
+                    </MotionStack>
                 </SimpleGrid>
             )}
-                </Tabs.Panel>
-                <Tabs.Panel value="ip">
-                    <NodeIpPoolCard nodeUuid={node.uuid} />
-                </Tabs.Panel>
-            </Tabs>
+            <Modal
+                centered
+                fullScreen={isMobile}
+                onClose={ipModal.close}
+                opened={ipOpened}
+                size="800px"
+                stackId="node-ips"
+                title={
+                    <BaseOverlayHeader
+                        IconComponent={TbRouter}
+                        iconVariant="soft"
+                        subtitle={node.name}
+                        title={t('base-node-form.ip-addresses')}
+                    />
+                }
+            >
+                <NodeIpPoolCard key={node.uuid} nodeUuid={node.uuid} />
+            </Modal>
 
             <ModalFooter isMobile={isMobile}>
+                <Button
+                    aria-haspopup="dialog"
+                    color="cyan"
+                    leftSection={isMobile ? undefined : <TbRouter size={18} />}
+                    onClick={ipModal.open}
+                    px={isMobile ? 4 : undefined}
+                    size={footerSize}
+                    type="button"
+                    variant="light"
+                >
+                    {t('base-node-form.ip-addresses')}
+                </Button>
                 {node && (
                     <Menu keepMounted={true} position="top-end" shadow="md">
                         <Menu.Target>
                             <Button
                                 color="gray"
-                                leftSection={<TbDots size={px('1.2rem')} />}
-                                size="md"
+                                leftSection={isMobile ? undefined : <TbDots size={19} />}
+                                px={isMobile ? 4 : undefined}
+                                size={footerSize}
                             >
                                 {t('base-node-form.more-actions')}
                             </Button>
@@ -225,10 +253,11 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
                 <Button
                     color="teal"
                     disabled={!form.isDirty() || !form.isTouched()}
-                    leftSection={<PiFloppyDiskDuotone size="16px" />}
+                    leftSection={isMobile ? undefined : <PiFloppyDiskDuotone size="16px" />}
                     loading={isDataSubmitting}
                     onClick={handleSubmit}
-                    size="md"
+                    px={isMobile ? 4 : undefined}
+                    size={footerSize}
                     variant="light"
                 >
                     {t('common.save')}

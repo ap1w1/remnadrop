@@ -30,6 +30,9 @@ const origin = 'http://127.0.0.1:' + server.address().port;
 const browser = await chromium.launch({ headless: true, ...(process.env.REMNADROP_CHROMIUM ? { executablePath: process.env.REMNADROP_CHROMIUM } : {}) });
 const now = new Date().toISOString();
 const panelFixtures = JSON.parse(await readFile(new URL('./fixtures/panel-ui.json', import.meta.url), 'utf8'));
+const poolPath = `/api/nodes/${panelFixtures.node.uuid}/ip-pool`;
+const spareIp = '198.51.100.35';
+let ipVerified = false;
 let includeSecondNode = false;
 let includeThirdNode = false;
 let topologyMode = false;
@@ -195,6 +198,17 @@ await context.route('**/*', async route => {
     ? [panelFixtures.node, {...panelFixtures.node, uuid:secondNodeUuid, name:'Тестовая нода', viewPosition:1},...(includeThirdNode?[{...panelFixtures.node,uuid:thirdNodeUuid,name:'Резервная нода',address:'198.51.100.21',viewPosition:2}]:[])]
     : [panelFixtures.node];
   else if (pathname === `/api/nodes/${panelFixtures.node.uuid}`) result = panelFixtures.node;
+  else if (method === 'GET' && pathname === poolPath) result = [
+    { id: 'ip-1', ip: panelFixtures.node.address, is_active: true, tcp_reachable: true,
+      last_checked_at: now, rotation_minutes: 30, last_error: null },
+    { id: 'ip-2', ip: spareIp, is_active: false, tcp_reachable: ipVerified,
+      last_checked_at: now, rotation_minutes: null, last_error: ipVerified ? null : 'self-signed certificate in certificate chain' },
+  ];
+  else if (method === 'POST' && pathname === poolPath + '/probe') {
+    assert.equal(body.ip, spareIp);
+    ipVerified = true;
+    result = { ip: spareIp, tcp_reachable: true, nodeConnected: true, error: null };
+  }
   else if (pathname === '/api/keygen') result={pubKey:'test-public-key'};
   else if (pathname === '/api/node-plugins') result={total:0,nodePlugins:[]};
   else if (pathname === '/api/nodes/tags') result={tags:[]};
@@ -230,9 +244,14 @@ await context.route('**/*', async route => {
   else if (pathname.startsWith('/api/metadata/user/')) result={metadata:{}};
   else if (pathname === '/api/subscription-templates') result = {total:0,templates:[]};
   else if (pathname === '/api/hosts/tags') result = {tags:[]};
-  else if (pathname === '/api/hosts') result = topologyMode
-    ? [{uuid:hostId,viewPosition:0,remark:'VPN хост',address:'vpn.example.com',port:443,path:null,sni:null,host:null,alpn:null,fingerprint:null,isDisabled:false,xhttpExtraParams:null,muxParams:null,sockoptParams:null,finalMask:null,inbound:{configProfileUuid:topologyProfileId,configProfileInboundUuid:topologyInboundId},serverDescription:null,isHidden:false,vlessRouteId:null,pinnedPeerCertSha256:null,verifyPeerCertByName:null,shuffleHost:false,mihomoX25519:false,mihomoIpVersion:null,nodes:[panelFixtures.node.uuid],xrayJsonTemplateUuid:null,excludedInternalSquads:[],excludeFromSubscriptionTypes:[]}]
-    : [{ uuid: hostId, remark: 'Финляндия', address: 'vpn.example.com' }];
+  else if (pathname === '/api/hosts') result = [{
+    uuid:hostId,viewPosition:0,remark:topologyMode?'VPN хост':'Финляндия',address:'vpn.example.com',port:443,
+    path:null,sni:null,host:null,alpn:null,fingerprint:null,isDisabled:false,xhttpExtraParams:null,muxParams:null,
+    sockoptParams:null,finalMask:null,inbound:{configProfileUuid:topologyProfileId,configProfileInboundUuid:topologyInboundId},
+    serverDescription:null,isHidden:false,vlessRouteId:null,pinnedPeerCertSha256:null,verifyPeerCertByName:null,
+    shuffleHost:false,mihomoX25519:false,mihomoIpVersion:null,nodes:[panelFixtures.node.uuid],
+    xrayJsonTemplateUuid:null,excludedInternalSquads:[],excludeFromSubscriptionTypes:[]
+  }];
   else if (pathname === '/api/internal-squads') result = topologyMode
     ? {total:1,internalSquads:[{uuid:topologySquadId,viewPosition:0,name:'Основной сквад',inbounds:[topologyInbound],info:{membersCount:7,inboundsCount:1},createdAt:now,updatedAt:now}]}
     : { total: 0, internalSquads: [] };
@@ -340,6 +359,43 @@ try {
     await noHorizontalOverflow();
     await capture('node-editor-desktop');
   });
+  for (const [layout, width] of [['desktop', 1440], ['mobile', 390]]) {
+    await scenario('node-ip-pool-' + layout, async () => {
+      ipVerified = false;
+      try {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(origin + '/dashboard/management/nodes');
+        await page.getByText(panelFixtures.node.name, { exact: true }).first().click();
+        const draft = page.getByLabel('Внутреннее имя');
+        await draft.fill('Черновик');
+        const ips = page.getByRole('button', { name: 'IP адреса', exact: true });
+        const actions = page.getByRole('button', { name: 'Действия', exact: true });
+        await visible(ips);
+        const [left, right] = await Promise.all([ips.boundingBox(), actions.boundingBox()]);
+        assert(left.x + left.width <= right.x && Math.abs(left.y - right.y) < 2);
+        if (layout === 'mobile') await capture('node-editor-mobile');
+        await ips.click();
+        const dialog = page.getByRole('dialog', { name: /IP адреса/ });
+        await visible(dialog.getByText(/Панель не доверяет/));
+        const choose = dialog.getByRole('button', { name: 'Выбрать', exact: true }).last();
+        assert(await choose.isDisabled());
+        await dialog.getByRole('button', { name: 'Проверить ' + spareIp }).click();
+        await page.mouse.move(1, 1);
+        await page.getByRole('tooltip').waitFor({ state: 'hidden' });
+        await visible(dialog.getByRole('button', { name: 'Выбрать', disabled: false }));
+        assert.equal(await dialog.getByText(/Панель не доверяет/).count(), 0);
+        assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await capture('node-ip-pool-' + layout);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await visible(ips);
+        assert.equal(await draft.inputValue(), 'Черновик');
+        await page.keyboard.press('Escape');
+      } finally {
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+    });
+  }
   await scenario('node-list-spacing', async () => {
     await page.keyboard.press('Escape');
     includeSecondNode = true;

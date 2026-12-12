@@ -105,21 +105,24 @@ export class AxiosService {
                 ca: jwt.caCert,
             };
 
-            const httpsAgent = new https.Agent({
-                ...this.mtlsOptions,
-                checkServerIdentity: () => undefined,
-                rejectUnauthorized: true,
-                keepAlive: true,
-                minVersion: 'TLSv1.3',
-            });
-
-            this.axiosInstance.defaults.httpsAgent = httpsAgent;
+            this.axiosInstance.defaults.httpsAgent = this.createNodeAgent(true);
 
             this.logger.log('Axios interceptor registered');
         } catch (error) {
             this.logger.error(`Error in onApplicationBootstrap: ${error}`);
             throw error;
         }
+    }
+
+    private createNodeAgent(keepAlive: boolean): https.Agent {
+        return new https.Agent({
+            ...this.mtlsOptions,
+            checkServerIdentity: () => undefined,
+            rejectUnauthorized: true,
+            keepAlive,
+            minVersion: 'TLSv1.3',
+            ...(keepAlive ? {} : { maxCachedSessions: 0 }),
+        });
     }
 
     private getProxyAgent(uri: string): MtlsSocksProxyAgent {
@@ -139,13 +142,7 @@ export class AxiosService {
         const httpsAgent = opts.proxyUrl
             ? this.getProxyAgent(opts.proxyUrl)
             : opts.backupProxyUrl
-              ? new https.Agent({
-                    ...this.mtlsOptions,
-                    checkServerIdentity: () => undefined,
-                    rejectUnauthorized: true,
-                    minVersion: 'TLSv1.3',
-                    keepAlive: true,
-                })
+              ? this.createNodeAgent(true)
               : (this.axiosInstance.defaults.httpsAgent as https.Agent);
         if (opts.backupProxyUrl && opts.backupProxyUrl !== opts.proxyUrl) {
             this.fallbackAgents.set(httpsAgent, this.getProxyAgent(opts.backupProxyUrl));
@@ -406,20 +403,33 @@ export class AxiosService {
     public async probeNodeCertificate(
         opts: INodeConnectionOpts,
     ): Promise<{ fingerprint: string | null; error: string | null }> {
+        let httpsAgent: https.Agent | undefined;
+        let backup: MtlsSocksProxyAgent | undefined;
         try {
             await this.setJwt();
-            const { url, httpsAgent } = this.resolveAgentAndUrl(GetSystemStatsCommand.url, opts);
+            // A probe must authenticate the endpoint currently behind this IP, even
+            // when a pooled connection or a cached TLS session still points elsewhere.
+            const proxyOptions = { keepAlive: false, timeout: 10_000 };
+            httpsAgent = opts.proxyUrl
+                ? new MtlsSocksProxyAgent(opts.proxyUrl, this.mtlsOptions, proxyOptions)
+                : this.createNodeAgent(false);
+            if (opts.backupProxyUrl && opts.backupProxyUrl !== opts.proxyUrl) {
+                backup = new MtlsSocksProxyAgent(opts.backupProxyUrl, this.mtlsOptions, proxyOptions);
+                this.fallbackAgents.set(httpsAgent, backup);
+            }
+            const url = this.getNodeUrl(opts.address, GetSystemStatsCommand.url, opts.port);
             const response = await this.axiosInstance.get<GetSystemStatsCommand.Response>(url, {
                 timeout: 10_000,
                 httpsAgent,
+                proxy: false,
                 maxRedirects: 0,
             });
             if (!response.data?.response?.system?.stats) {
                 return { fingerprint: null, error: 'Node API returned incomplete system stats' };
             }
-            const socket = response.request?.res?.socket as TLSSocket | undefined;
-            const certificate = socket?.getPeerCertificate?.();
-            const fingerprint = certificate?.fingerprint256;
+            // IncomingMessage.socket can be detached by the time Axios resolves.
+            const socket = response.request?.socket as TLSSocket | undefined;
+            const fingerprint = socket?.authorized && socket.getPeerCertificate()?.fingerprint256;
             if (!fingerprint) {
                 return { fingerprint: null, error: 'Node TLS certificate is unavailable' };
             }
@@ -429,6 +439,9 @@ export class AxiosService {
                 fingerprint: null,
                 error: error instanceof AxiosError ? error.message : 'Node API connection failed',
             };
+        } finally {
+            httpsAgent?.destroy();
+            backup?.destroy();
         }
     }
 

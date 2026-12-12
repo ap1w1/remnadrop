@@ -440,6 +440,7 @@
     "supported-clients": "Поддерживаемые клиенты"
   },
   "base-node-form": {
+    "ip-addresses": "IP адреса",
     "country": "Страна",
     "select-country": "Выберите страну",
     "internal-name": "Внутреннее имя",

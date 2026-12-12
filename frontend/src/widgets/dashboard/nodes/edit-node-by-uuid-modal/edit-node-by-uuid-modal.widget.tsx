@@ -37,34 +37,40 @@ export const EditNodeByUuidModalWidget = () => {
     }
 
     return (
-        <Modal
-            centered
-            fullScreen={isMobile}
-            onClose={handleClose}
-            onExitTransitionEnd={clearInternalStateAndClose}
-            opened={isOpen}
-            size="1000px"
-            title={
-                <BaseOverlayHeader
-                    iconColor="teal"
-                    IconComponent={TbCpu}
-                    iconVariant="soft"
-                    title={t('edit-node-modal.widget.edit-node')}
-                />
-            }
-            transitionProps={isMobile ? { transition: 'fade', duration: 200 } : undefined}
-        >
-            {!nodeUuid ? (
-                <motion.div
-                    animate={{ opacity: 1 }}
-                    initial={{ opacity: 0 }}
-                    transition={{ duration: 0.3 }}
-                >
-                    <LoaderModalShared h="78vh" />
-                </motion.div>
-            ) : (
-                <EditNodeByUuidModalContent nodeUuid={nodeUuid.nodeUuid} onClose={handleClose} />
-            )}
-        </Modal>
+        <Modal.Stack>
+            <Modal
+                stackId="edit-node"
+                centered
+                fullScreen={isMobile}
+                onClose={handleClose}
+                onExitTransitionEnd={clearInternalStateAndClose}
+                opened={isOpen}
+                size="1000px"
+                title={
+                    <BaseOverlayHeader
+                        iconColor="teal"
+                        IconComponent={TbCpu}
+                        iconVariant="soft"
+                        title={t('edit-node-modal.widget.edit-node')}
+                    />
+                }
+                transitionProps={isMobile ? { transition: 'fade', duration: 200 } : undefined}
+            >
+                {!nodeUuid ? (
+                    <motion.div
+                        animate={{ opacity: 1 }}
+                        initial={{ opacity: 0 }}
+                        transition={{ duration: 0.3 }}
+                    >
+                        <LoaderModalShared h="78vh" />
+                    </motion.div>
+                ) : (
+                    <EditNodeByUuidModalContent
+                        nodeUuid={nodeUuid.nodeUuid}
+                        onClose={handleClose}
+                    />
+                )}
+            </Modal>
+        </Modal.Stack>
     )
 }

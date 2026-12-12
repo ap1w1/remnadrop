@@ -1,46 +1,288 @@
-import { Alert, Badge, Button, Group, NumberInput, Stack, Table, Text, TextInput, Title } from '@mantine/core'
-import { useCallback, useEffect, useState } from 'react'
-import { TbRefresh, TbRouter, TbTrash } from 'react-icons/tb'
-import { instance } from '@shared/api/axios'
-import { SectionCard } from '@shared/ui/section-card'
+import {
+    ActionIcon,
+    Alert,
+    Badge,
+    Button,
+    Flex,
+    Group,
+    Loader,
+    NumberInput,
+    Paper,
+    Stack,
+    Text,
+    TextInput,
+    Tooltip
+} from '@mantine/core'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { TbPlus, TbRefresh, TbTrash } from 'react-icons/tb'
 
-type Entry = { id: string; ip: string; is_active: boolean; tcp_reachable: boolean | null; last_checked_at: string | null; rotation_minutes: number | null; last_error: string | null }
+import { instance } from '@shared/api/axios'
+import { useIsMobile } from '@shared/hooks'
+
+type Entry = {
+    id: string
+    ip: string
+    is_active: boolean
+    tcp_reachable: boolean | null
+    last_checked_at: string | null
+    rotation_minutes: number | null
+    last_error: string | null
+}
+
+function describeError(message: string) {
+    if (/self.signed certificate|unable to verify|unable to get local issuer/i.test(message))
+        return 'Панель не доверяет сертификату по этому адресу. Проверьте IP и порт API ноды.'
+    if (/certificate has expired/i.test(message)) return 'Срок действия сертификата ноды истёк.'
+    if (/ECONNREFUSED/i.test(message)) return 'Соединение отклонено. Проверьте порт API ноды.'
+    if (/timeout|ETIMEDOUT/i.test(message)) return 'Нода не ответила вовремя.'
+    if (message === 'Node TLS certificate is unavailable')
+        return 'Не удалось прочитать сертификат ноды. Повторите проверку.'
+    if (message === 'Node API returned incomplete system stats')
+        return 'По этому адресу нет ожидаемого ответа API ноды. Проверьте IP и порт.'
+    if (message === 'IP belongs to a different node')
+        return 'Сертификат не совпадает с сертификатом выбранной ноды.'
+    if (message.startsWith('Cannot verify node identity'))
+        return 'Основной адрес недоступен. Нет сохранённого сертификата для сравнения.'
+    if (message.startsWith('For first activation'))
+        return 'Сначала добавьте и выберите текущий IP, который уже используется хостами ноды.'
+    if (message === 'Only public IPv4 addresses are supported')
+        return 'Укажите публичный IPv4 без маски подсети.'
+    return message
+}
 
 export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
-    const [records, setRecords] = useState<Entry[]>([])
+    const isMobile = useIsMobile()
     const [ip, setIp] = useState('')
     const [minutes, setMinutes] = useState<number | string>('')
     const [busy, setBusy] = useState('')
     const [error, setError] = useState('')
     const base = `/api/nodes/${nodeUuid}/ip-pool`
-    const refresh = useCallback(async () => { const result = await instance.get(base); setRecords(result.data.response) }, [base])
-    useEffect(() => { void refresh().catch(() => setError('Не удалось загрузить IP-адреса')) }, [refresh])
+    const {
+        data: records = [],
+        isPending,
+        isError,
+        refetch
+    } = useQuery({
+        queryKey: ['node-ip-pool', nodeUuid],
+        queryFn: async ({ signal }) =>
+            (await instance.get<{ response: Entry[] }>(base, { signal })).data.response,
+        staleTime: 0,
+        gcTime: 0
+    })
 
     const action = async (id: string, fn: () => Promise<unknown>) => {
-        setBusy(id); setError('')
-        try { await fn(); await refresh() }
-        catch (cause) { setError((cause as { response?: { data?: { message?: string } } }).response?.data?.message ?? 'Ошибка операции') }
-        finally { setBusy('') }
+        setBusy(id)
+        setError('')
+        try {
+            await fn()
+        } catch (cause) {
+            const message = (cause as { response?: { data?: { message?: unknown } } }).response
+                ?.data?.message
+            setError(
+                typeof message === 'string'
+                    ? describeError(message)
+                    : 'Не удалось выполнить операцию'
+            )
+        } finally {
+            // A rejected rotation can also update the last verification result.
+            await refetch()
+            setBusy('')
+        }
     }
 
-    return <SectionCard.Root>
-        <SectionCard.Section>
-            <Group><TbRouter size={20} /><Title order={5}>Управление IP</Title></Group>
-            <Text size="xs" c="dimmed" mt="xs">Резервные IPv4 для хостов выбранной ноды. Проверка не меняет сохранённый адрес управления нодой.</Text>
-        </SectionCard.Section>
-        <SectionCard.Section><Stack gap="sm">
-            {error && <Alert color="red">{error}</Alert>}
-            <Group align="end"><TextInput style={{ flex: 1 }} label="Резервный публичный IPv4" placeholder="Публичный IPv4" value={ip} onChange={event => setIp(event.currentTarget.value)} /><NumberInput label="Интервал, мин" placeholder="Вручную" min={5} max={525600} value={minutes} onChange={setMinutes} w={140} /><Button loading={busy === 'add'} disabled={!ip.trim()} onClick={() => void action('add', () => instance.post(base, { ip, rotationMinutes: minutes === '' ? null : Number(minutes) }).then(() => setIp('')))}>Добавить</Button></Group>
-            <Table.ScrollContainer minWidth={500}><Table highlightOnHover><Table.Thead><Table.Tr><Table.Th>IP</Table.Th><Table.Th>Связь с нодой</Table.Th><Table.Th>Период</Table.Th><Table.Th /></Table.Tr></Table.Thead><Table.Tbody>
-                {records.map(entry => <Table.Tr key={entry.id}>
-                    <Table.Td><Text ff="monospace" size="sm">{entry.ip}</Text>{entry.is_active && <Badge color="teal" size="xs">Активный</Badge>}</Table.Td>
-                    <Table.Td><Badge color={entry.tcp_reachable === true ? 'teal' : entry.tcp_reachable === false ? 'red' : 'gray'} variant="light">{entry.tcp_reachable === true ? 'Нода подтверждена' : entry.tcp_reachable === false ? 'Не подтверждена' : 'Не проверен'}</Badge><Text size="xs" c="dimmed">{entry.last_checked_at ? new Date(entry.last_checked_at).toLocaleString('ru-RU') : '—'}</Text>{entry.last_error && <Text size="xs" c="red">{entry.last_error}</Text>}</Table.Td>
-                    <Table.Td>{entry.rotation_minutes ? `${entry.rotation_minutes} мин` : 'Вручную'}</Table.Td>
-                    <Table.Td><Group gap={4} wrap="nowrap"><Button size="compact-xs" variant="light" loading={busy === entry.id} aria-label={`Проверить ${entry.ip}`} onClick={() => void action(entry.id, () => instance.post(`${base}/probe`, { ip: entry.ip }))}><TbRefresh size={14} /></Button><Button size="compact-xs" color="cyan" variant="light" disabled={entry.is_active} onClick={() => void action(entry.id, () => instance.post(`${base}/${entry.id}/rotate`))}>Выбрать</Button><Button size="compact-xs" color="red" variant="subtle" disabled={entry.is_active} aria-label={`Удалить ${entry.ip}`} onClick={() => void action(entry.id, () => instance.delete(`${base}/${entry.id}`))}><TbTrash size={15} /></Button></Group></Table.Td>
-                </Table.Tr>)}
-                {!records.length && <Table.Tr><Table.Td colSpan={4}><Text ta="center" c="dimmed" py="md">Нет добавленных IP</Text></Table.Td></Table.Tr>}
-            </Table.Tbody></Table></Table.ScrollContainer>
-            <Text c="dimmed" size="xs">Панель временно подключается к API ноды через проверяемый IP и сравнивает сертификат с адресом ноды. Исходный адрес остаётся в настройках; переключение хостов возможно только после подтверждения.</Text>
-        </Stack></SectionCard.Section>
-    </SectionCard.Root>
+    return (
+        <Stack gap="md">
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault()
+                    if (!ip.trim() || busy) return
+                    void action('add', async () => {
+                        await instance.post(base, {
+                            ip: ip.trim(),
+                            rotationMinutes: minutes === '' ? null : Number(minutes)
+                        })
+                        setIp('')
+                    })
+                }}
+            >
+                <Group align="end" gap="sm">
+                    <TextInput
+                        style={{ flex: '1 1 140px' }}
+                        label="Резервный IPv4"
+                        placeholder="Публичный IPv4"
+                        value={ip}
+                        disabled={!!busy}
+                        onChange={(event) => setIp(event.currentTarget.value)}
+                    />
+                    <NumberInput
+                        label="Интервал, мин"
+                        placeholder="Вручную"
+                        min={5}
+                        max={525600}
+                        allowDecimal={false}
+                        disabled={!!busy}
+                        value={minutes}
+                        onChange={setMinutes}
+                        w={135}
+                    />
+                    <Button
+                        type="submit"
+                        fullWidth={isMobile}
+                        leftSection={<TbPlus size={16} />}
+                        loading={busy === 'add'}
+                        disabled={!ip.trim() || !!busy || isPending || isError}
+                    >
+                        Добавить
+                    </Button>
+                </Group>
+            </form>
+            {error && (
+                <Alert role="alert" color="red">
+                    {error}
+                </Alert>
+            )}
+            {isError ? (
+                <Alert color="red" role="alert">
+                    Не удалось загрузить IP-адреса.{' '}
+                    <Button variant="subtle" size="compact-sm" onClick={() => void refetch()}>
+                        Повторить
+                    </Button>
+                </Alert>
+            ) : isPending ? (
+                <Loader size="sm" mx="auto" />
+            ) : !records.length ? (
+                <Text ta="center" c="dimmed" py="md" size="sm">
+                    Нет добавленных IP
+                </Text>
+            ) : (
+                <Stack gap="xs" aria-live="polite">
+                    {records.map((entry) => {
+                        const verified = entry.tcp_reachable
+                        const checking = busy === 'check:' + entry.id
+                        return (
+                            <Paper withBorder p="sm" radius="md" key={entry.id}>
+                                <Flex
+                                    direction={isMobile ? 'column' : 'row'}
+                                    align={isMobile ? 'stretch' : 'center'}
+                                    gap="sm"
+                                >
+                                    <Stack gap={4} w={isMobile ? '100%' : '32%'}>
+                                        <Group gap={6}>
+                                            <Text ff="monospace" fw={600} size="sm">
+                                                {entry.ip}
+                                            </Text>
+                                            {entry.is_active && (
+                                                <Badge color="teal" size="xs">
+                                                    Активный
+                                                </Badge>
+                                            )}
+                                        </Group>
+                                        <Text size="xs" c="dimmed">
+                                            {entry.rotation_minutes
+                                                ? `Каждые ${entry.rotation_minutes} мин`
+                                                : 'Вручную'}
+                                        </Text>
+                                    </Stack>
+                                    <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+                                        <Badge
+                                            color={
+                                                checking || verified === null
+                                                    ? 'gray'
+                                                    : verified
+                                                      ? 'teal'
+                                                      : 'red'
+                                            }
+                                            variant="light"
+                                        >
+                                            {checking
+                                                ? 'Проверяем…'
+                                                : verified === null
+                                                  ? 'Не проверен'
+                                                  : verified
+                                                    ? 'Нода подтверждена'
+                                                    : 'Не подтверждена'}
+                                        </Badge>
+                                        {entry.last_checked_at && (
+                                            <Text size="xs" c="dimmed">
+                                                {new Date(entry.last_checked_at).toLocaleString(
+                                                    'ru-RU'
+                                                )}
+                                            </Text>
+                                        )}
+                                    </Stack>
+                                    <Group gap="xs" wrap="nowrap">
+                                        <Tooltip label="Проверить связь с нодой">
+                                            <ActionIcon
+                                                size="lg"
+                                                variant="light"
+                                                loading={checking}
+                                                disabled={!!busy}
+                                                aria-label={`Проверить ${entry.ip}`}
+                                                onClick={() =>
+                                                    void action('check:' + entry.id, () =>
+                                                        instance.post(`${base}/probe`, {
+                                                            ip: entry.ip
+                                                        })
+                                                    )
+                                                }
+                                            >
+                                                <TbRefresh size={17} />
+                                            </ActionIcon>
+                                        </Tooltip>
+                                        <Button
+                                            size="sm"
+                                            color="cyan"
+                                            variant="light"
+                                            style={{ flexGrow: isMobile ? 1 : 0 }}
+                                            loading={busy === 'rotate:' + entry.id}
+                                            disabled={!!busy || entry.is_active || !verified}
+                                            onClick={() =>
+                                                void action('rotate:' + entry.id, () =>
+                                                    instance.post(`${base}/${entry.id}/rotate`)
+                                                )
+                                            }
+                                        >
+                                            Выбрать
+                                        </Button>
+                                        <Tooltip label="Удалить IP">
+                                            <ActionIcon
+                                                size="lg"
+                                                color="red"
+                                                variant="subtle"
+                                                disabled={!!busy || entry.is_active}
+                                                loading={busy === 'delete:' + entry.id}
+                                                aria-label={`Удалить ${entry.ip}`}
+                                                onClick={() =>
+                                                    void action('delete:' + entry.id, () =>
+                                                        instance.delete(`${base}/${entry.id}`)
+                                                    )
+                                                }
+                                            >
+                                                <TbTrash size={17} />
+                                            </ActionIcon>
+                                        </Tooltip>
+                                    </Group>
+                                </Flex>
+                                {!checking && entry.last_error && (
+                                    <Text
+                                        mt="xs"
+                                        size="xs"
+                                        c="red"
+                                        style={{ overflowWrap: 'anywhere' }}
+                                    >
+                                        {describeError(entry.last_error)}
+                                    </Text>
+                                )}
+                            </Paper>
+                        )
+                    })}
+                </Stack>
+            )}
+            <Text c="dimmed" size="xs">
+                Панель сравнивает сертификаты по основному и резервному адресам. При переключении
+                меняется только адрес связанных хостов.
+            </Text>
+        </Stack>
+    )
 }

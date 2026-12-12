@@ -1,4 +1,4 @@
-import { SocksProxyAgent } from 'socks-proxy-agent';
+import { SocksProxyAgent, type SocksProxyAgentOptions } from 'socks-proxy-agent';
 
 import { IMtlsOptions } from './axios.interfaces';
 
@@ -8,8 +8,9 @@ export class MtlsSocksProxyAgent extends SocksProxyAgent {
     constructor(
         uri: string,
         private readonly mtls: IMtlsOptions,
+        options: SocksProxyAgentOptions = { keepAlive: true },
     ) {
-        super(uri, { keepAlive: true });
+        super(uri, options);
     }
 
     async connect(

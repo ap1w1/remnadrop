@@ -5,7 +5,7 @@ This changeset adds node operations to the Remnawave 2.8.1 development fork. It 
 ## Navigation and UX
 
 - Desktop and mobile: **Nodes** → **Monitoring** (View / Settings), **DPI Checker**, **Automations**.
-- Edit Node → **IP Management** tab shows the pool and manual TCP probes. Rotation modifies the **hosts' client-facing address only**, not the management connection address or Xray node listening IP.
+- В окне «Редактировать ноду» нажмите **IP адреса** слева от «Действия». Здесь можно добавить резервный IPv4, повторить проверку и переключить адрес связанных хостов. Адрес управления нодой и настройки Xray сохраняются.
 - DPI Checker: API key settings, current balance, region/optimal PoPs/custom PoPs, host selection, cost estimate/confirmation, live progress, recent jobs, result rows.
 - User → node quotas: choose each node, set limit in GiB/MiB/bytes, reset period, alert threshold, view progress and reset one node without resetting the rest.
 - Monitoring: separate view and settings, common and per-node detector rules.
@@ -44,7 +44,9 @@ All routes below have the existing `/api` prefix and require panel authenticatio
 
 DPI Checker uses temporary Remnawave VLESS credentials and never writes URIs to check history; terminal jobs trigger account removal. Scheduler polls every 20 seconds. UI polls every 15 seconds; actual progress originates from provider response. Manual paid checks require cost preview confirmation. Automations intentionally issue paid checks as an action selected by the administrator; automatic DPI runs enforce a server-side `DPICHECKER_AUTOMATION_MAX_COST_USD` cap (default USD 1 per run), revalidated at execution; total account budgets are not implemented.
 
-All IPs added to the pool must be public IPv4. A node IP probe currently tests whether a TCP connection to any configured host port succeeds; **it does not prove VLESS protocol authentication, identity or DPI accessibility**. A real VLESS check is essential before production autonomous IP rotation. For first activation the IP must already be used by an associated host. Rotation refuses to rewrite a host shared by multiple nodes. Existing domains are not changed, and changing hosts' address in the panel does not allocate/route/announce an IP on your VPS network interface — provisioning the IP is the operator's responsibility.
+Добавляйте публичные IPv4, уже назначенные серверу. Панель открывает отдельное защищённое соединение с API ноды на её порту управления и запрашивает статистику. Сертификат должен быть выдан центром сертификации панели и совпадать по отпечатку SHA-256 с сертификатом на основном адресе. Если основной адрес недоступен, для сравнения используется ранее подтверждённый отпечаток этой ноды. Дополнительный агент не требуется. Проверка не меняет настройки и не проверяет подключение клиента по VLESS.
+
+Для первого включения выберите текущий IP, который уже используется связанным хостом. Перед каждым переключением панель заново проверяет выбранный IP и меняет только адреса хостов с прежним активным IP. Доменные имена сохраняются. Если хост привязан к нескольким нодам, переключение блокируется.
 
 Automation rule monitors an explicit drop in online users using recent node metric samples; it waits `duration_minutes` with a cooldown. Missing metrics are not interpreted as a drop. Actions include DPI check, hide selected node-specific hosts, signed webhook, and IP rotation. No cascading (DPI verdict-based) branching or rollback on partial failure is implemented.
 

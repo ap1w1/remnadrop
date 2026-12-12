@@ -15,16 +15,22 @@ const auth = {
 test('concurrent probes outside the processor initialize node credentials once before use', async () => {
     let calls = 0;
     const client = new AxiosService({ execute: async () => { calls++; return auth; } }, {});
-    client.axiosInstance.get = async (_url, { httpsAgent, maxRedirects }) => {
+    client.axiosInstance.get = async (_url, { httpsAgent, maxRedirects, proxy }) => {
         assert.equal(client.axiosInstance.defaults.headers.common.Authorization, 'Bearer test');
         assert.equal(httpsAgent.options.ca, 'ca');
         assert.equal(httpsAgent.options.cert, 'cert');
         assert.equal(httpsAgent.options.key, 'key');
         assert.equal(httpsAgent.options.rejectUnauthorized, true);
+        assert.equal(httpsAgent.keepAlive, false);
+        assert.equal(httpsAgent.maxCachedSessions, 0);
+        assert.equal(proxy, false);
         assert.equal(maxRedirects, 0);
         return {
             data: { response: { system: { stats: {} } } },
-            request: { res: { socket: { getPeerCertificate: () => ({ fingerprint256: 'test-fp' }) } } },
+            request: {
+                socket: { authorized: true, getPeerCertificate: () => ({ fingerprint256: 'test-fp' }) },
+                res: { socket: null },
+            },
         };
     };
     const results = await Promise.all([client.probeNodeCertificate(target), client.probeNodeCertificate(target)]);

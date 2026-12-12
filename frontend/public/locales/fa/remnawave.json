@@ -440,6 +440,7 @@
     "supported-clients": "Supported clients"
   },
   "base-node-form": {
+    "ip-addresses": "آدرس‌های IP",
     "country": "کشور",
     "select-country": "انتخاب کشور",
     "internal-name": "نام داخلی",

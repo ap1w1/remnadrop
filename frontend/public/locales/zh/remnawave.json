@@ -440,6 +440,7 @@
     "supported-clients": "支持的客户端"
   },
   "base-node-form": {
+    "ip-addresses": "IP 地址",
     "country": "国家",
     "select-country": "选择国家",
     "internal-name": "内部名称",
