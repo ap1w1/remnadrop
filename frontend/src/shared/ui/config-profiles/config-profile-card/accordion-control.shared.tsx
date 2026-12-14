@@ -93,6 +93,7 @@ export const AccordionControlShared = (props: IProps) => {
                         </>
                     )}
                     <ActionIcon
+                        aria-label={`JSON · ${profile.name}`}
                         color="gray"
                         onClick={(e) => {
                             e.preventDefault()

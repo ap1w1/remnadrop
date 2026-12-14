@@ -68,6 +68,7 @@ export function ShowConfigProfilesWithInboundsFeature(props: IProps) {
 
                                     <Tooltip label={t('common.edit')}>
                                         <ActionIcon
+                                            aria-label={t('common.edit')}
                                             onClick={handlers.open}
                                             size="lg"
                                             variant="default"

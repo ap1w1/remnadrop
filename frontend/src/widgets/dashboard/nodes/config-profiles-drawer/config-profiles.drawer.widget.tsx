@@ -159,6 +159,7 @@ export const ConfigProfilesDrawer = (props: IProps) => {
             padding="md"
             position="right"
             size="480px"
+            stackId="node-config-profiles"
             styles={{
                 body: {
                     height: 'calc(100% - 60px)',
@@ -189,7 +190,7 @@ export const ConfigProfilesDrawer = (props: IProps) => {
                             {selectedInbounds.size > 0 && selectedProfileUuid ? (
                                 <>
                                     <Text fw={700} size="sm">
-                                        {filteredProfiles.find(
+                                        {configProfiles.configProfiles.find(
                                             (p) => p.uuid === selectedProfileUuid
                                         )?.name ||
                                             t('config-profiles.drawer.widget.no-profile-selected')}
@@ -225,6 +226,7 @@ export const ConfigProfilesDrawer = (props: IProps) => {
 
                             <Tooltip label={t('common.save')}>
                                 <ActionIcon
+                                    aria-label={t('common.save')}
                                     color="teal"
                                     disabled={selectedInbounds.size === 0}
                                     onClick={handleSaveInbounds}

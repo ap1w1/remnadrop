@@ -1,4 +1,4 @@
-import { Group, Modal, Progress, Stack, Transition } from '@mantine/core'
+import { Group, Progress, Stack, Transition } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { CreateNodeCommand } from '@remnawave/backend-contract'
 import { zodResolver } from 'mantine-form-zod-resolver'
@@ -13,6 +13,7 @@ import { BaseOverlayHeader } from '@shared/ui/overlays/base-overlay-header'
 
 import { useNodesStoreActions, useNodesStoreCreateModalIsOpen } from '@entities/dashboard/nodes'
 
+import { NodeFormModal } from '../node-form-modal'
 import { CreateNodeStep1Connection } from './create-node-steps/create-node-step-1-connection'
 import { CreateNodeStep2ConfigProfiles } from './create-node-steps/create-node-step-2-config-profiles'
 import { CreateNodeStep3Status } from './create-node-steps/create-node-step-3-status'
@@ -95,12 +96,13 @@ export const CreateNodeModalWidget = () => {
     })
 
     return (
-        <Modal
+        <NodeFormModal
             centered
             fullScreen={isMobile}
             onClose={handleClose}
             opened={isModalOpen}
             size="md"
+            stackId="create-node"
             title={
                 <BaseOverlayHeader
                     iconColor="teal"
@@ -198,6 +200,6 @@ export const CreateNodeModalWidget = () => {
                     )}
                 </Transition>
             </Stack>
-        </Modal>
+        </NodeFormModal>
     )
 }

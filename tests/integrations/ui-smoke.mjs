@@ -40,6 +40,11 @@ const topologyProfileId = '10000000-0000-4000-8000-000000000111';
 const topologyInboundId = '10000000-0000-4000-8000-000000000112';
 const topologySquadId = '10000000-0000-4000-8000-000000000113';
 const topologyInbound = {uuid:topologyInboundId,profileUuid:topologyProfileId,tag:'VLESS',type:'vless',network:null,security:null,port:443,rawInbound:null};
+const primaryProfile = {uuid:topologyProfileId,viewPosition:0,name:'Основной профиль',config:{},inbounds:[topologyInbound],nodes:[],createdAt:now,updatedAt:now};
+const alternativeProfileId = '10000000-0000-4000-8000-000000000114';
+const alternativeInbound = { ...topologyInbound, profileUuid: alternativeProfileId, uuid: '10000000-0000-4000-8000-000000000115', tag: 'SECONDARY' };
+const alternativeProfile = { ...primaryProfile, uuid: alternativeProfileId, name: 'Второй профиль', viewPosition: 1, inbounds: [alternativeInbound] };
+let profileTestNode = null;
 const initialGroupId = '10000000-0000-4000-8000-000000000097';
 const createdGroupId = '10000000-0000-4000-8000-000000000098';
 const nodeQuota = {node_uuid:panelFixtures.node.uuid,group_uuid:initialGroupId,used_bytes:'4424990',limit_bytes:null,blocked:false,period_days:null,threshold_percent:80};
@@ -192,12 +197,22 @@ await context.route('**/*', async route => {
     if(method==='PUT') certificates[0]={...certificates[0],...body};
     if(method==='DELETE') certificates=[];
     result={success:true};
-  } else if (pathname === '/api/nodes') result = topologyMode
+  } else if (profileTestNode && pathname === '/api/nodes' && method === 'PATCH') {
+    profileTestNode = {
+      ...profileTestNode,
+      configProfile: {
+        activeConfigProfileUuid: body.configProfile.activeConfigProfileUuid,
+        activeInbounds: [topologyInbound, alternativeInbound].filter(i => body.configProfile.activeInbounds.includes(i.uuid))
+      }
+    };
+    result = profileTestNode;
+  } else if (profileTestNode && pathname === '/api/nodes') result = [profileTestNode];
+  else if (pathname === '/api/nodes') result = topologyMode
     ? [{...panelFixtures.node,configProfile:{activeConfigProfileUuid:topologyProfileId,activeInbounds:[topologyInbound]}}]
     : includeSecondNode
     ? [panelFixtures.node, {...panelFixtures.node, uuid:secondNodeUuid, name:'Тестовая нода', viewPosition:1},...(includeThirdNode?[{...panelFixtures.node,uuid:thirdNodeUuid,name:'Резервная нода',address:'198.51.100.21',viewPosition:2}]:[])]
     : [panelFixtures.node];
-  else if (pathname === `/api/nodes/${panelFixtures.node.uuid}`) result = panelFixtures.node;
+  else if (pathname === `/api/nodes/${panelFixtures.node.uuid}`) result = profileTestNode ?? panelFixtures.node;
   else if (method === 'GET' && pathname === poolPath) result = [
     { id: 'ip-1', ip: panelFixtures.node.address, is_active: true, tcp_reachable: true,
       last_checked_at: now, rotation_minutes: 30, last_error: null },
@@ -259,7 +274,10 @@ await context.route('**/*', async route => {
   else if (pathname === '/api/remnawave-settings') result=panelFixtures.settings;
   else if (pathname === '/api/tokens') result={tokens:[],docs:{enabled:false,scalarPath:null,swaggerPath:null}};
   else if (pathname === '/api/tokens/scopes') result={wildcard:'*',resources:[]};
-  else if (pathname === '/api/config-profiles') result=topologyMode?{total:1,configProfiles:[{uuid:topologyProfileId,viewPosition:0,name:'Основной профиль',config:{},inbounds:[topologyInbound],nodes:[],createdAt:now,updatedAt:now}]}:{total:0,configProfiles:[]};
+  else if (pathname === '/api/config-profiles') {
+    const configProfiles = profileTestNode ? [primaryProfile, alternativeProfile] : topologyMode ? [primaryProfile] : [];
+    result = { total: configProfiles.length, configProfiles };
+  }
   else if (pathname === '/api/passkeys') result={passkeys:[]};
   else if (pathname.startsWith('/api/subscriptions/connection-keys/')) result={enabledKeys:[],hiddenKeys:[],disabledKeys:[]};
   else if (pathname.startsWith('/api/metadata/user/')) result={metadata:{}};
@@ -405,7 +423,82 @@ try {
     await noHorizontalOverflow();
     await capture('node-editor-desktop');
   });
+  await scenario('node-profile-create', async () => {
+    profileTestNode = panelFixtures.node;
+    try {
+      await page.goto(origin + '/dashboard/management/nodes');
+      await page.getByRole('button', { name: 'Создать новую ноду' }).click();
+      const create = page.getByRole('dialog', { name: 'Создать ноду' });
+      await create.getByLabel('Внутреннее имя').fill('Test node');
+      await create.getByLabel('Страна').fill('Finland');
+      await page.getByRole('option', { name: /Finland/ }).click();
+      await create.getByLabel('Домен или IP').fill('192.0.2.3');
+      await create.getByRole('button', { name: 'Далее' }).click();
+      await create.getByRole('button', { name: 'Выбрать', exact: true }).click();
+      const drawer = page.getByRole('dialog', { name: 'Профили', exact: true });
+      await drawer.getByRole('button', { name: /^Второй профиль/ }).click();
+      await drawer.getByRole('checkbox', { name: /SECONDARY/ }).click();
+      await drawer.getByRole('button', { name: 'Сохранить', exact: true }).click();
+      await drawer.waitFor({ state: 'hidden' });
+      await create.getByRole('button', { name: 'Изменить', exact: true }).click();
+      await visible(drawer);
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({ state: 'hidden' });
+      await visible(create.getByText(alternativeProfile.name, { exact: true }));
+      await create.getByRole('button', { name: 'Создать ноду', exact: true }).click({ trial: true });
+    } finally {
+      profileTestNode = null;
+    }
+  });
   for (const [layout, width] of [['desktop', 1440], ['mobile', 390]]) {
+    await scenario('node-profile-' + layout, async () => {
+      profileTestNode = {
+        ...panelFixtures.node,
+        configProfile: { activeConfigProfileUuid: topologyProfileId, activeInbounds: [topologyInbound] }
+      };
+      try {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(origin + '/dashboard/management/nodes');
+        await page.getByText(panelFixtures.node.name, { exact: true }).first().click();
+        const editor = page.getByRole('dialog', { name: 'Редактировать ноду' });
+        const edit = editor.getByRole('button', { name: 'Изменить', exact: true });
+        const drawer = page.getByRole('dialog', { name: 'Профили', exact: true });
+        await edit.click();
+        await drawer.getByRole('textbox').fill('Второй');
+        await drawer.getByRole('button', { name: /^Основной профиль/ }).waitFor({ state: 'hidden' });
+        await drawer.getByRole('button', { name: 'JSON · Второй профиль' }).click();
+        const preview = page.getByRole('dialog', { name: alternativeProfile.name, exact: true });
+        await preview.locator('.mantine-Modal-close').click({ trial: true });
+        await page.keyboard.press('Escape');
+        await preview.waitFor({ state: 'hidden' });
+        assert.equal(await drawer.getByRole('textbox').inputValue(), 'Второй');
+        await drawer.getByRole('button', { name: /^Второй профиль/ }).click();
+        await drawer.getByRole('checkbox', { name: /SECONDARY/ }).click();
+        await page.keyboard.press('Escape');
+        await drawer.waitFor({ state: 'hidden' });
+        await visible(editor.getByText(primaryProfile.name, { exact: true }));
+        await edit.click();
+        await drawer.getByRole('button', { name: /^Второй профиль/ }).click();
+        await drawer.getByRole('checkbox', { name: /SECONDARY/ }).click();
+        await capture('node-profile-' + layout);
+        await drawer.getByRole('button', { name: 'Сохранить', exact: true }).click();
+        await drawer.waitFor({ state: 'hidden' });
+        await visible(editor.getByText(alternativeProfile.name, { exact: true }));
+        const [update] = await Promise.all([
+          page.waitForResponse(r => r.request().method() === 'PATCH' && /^\/api\/nodes\/?$/.test(new URL(r.url()).pathname)),
+          editor.getByRole('button', { name: 'Сохранить', exact: true }).click()
+        ]);
+        const body = update.request().postDataJSON();
+        assert.equal(body.uuid, panelFixtures.node.uuid);
+        assert.deepEqual(body.configProfile, { activeConfigProfileUuid: alternativeProfileId, activeInbounds: [alternativeInbound.uuid] });
+        await page.reload();
+        await page.getByText(panelFixtures.node.name, { exact: true }).first().click();
+        await visible(editor.getByText(alternativeProfile.name, { exact: true }));
+      } finally {
+        profileTestNode = null;
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+    });
     await scenario('node-restart-dialog-' + layout, async () => {
       try {
         await page.setViewportSize({ width, height: 844 });

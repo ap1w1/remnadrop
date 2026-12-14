@@ -1,4 +1,3 @@
-import { Modal } from '@mantine/core'
 import { motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import { TbCpu } from 'react-icons/tb'
@@ -11,6 +10,7 @@ import { BaseOverlayHeader } from '@shared/ui/overlays/base-overlay-header'
 
 import { MODALS, useModalCloseActions, useModalState } from '@entities/dashboard/modal-store'
 
+import { NodeFormModal } from '../node-form-modal'
 import { EditNodeByUuidModalContent } from './edit-node-by-uuid-modal.content'
 
 export const EditNodeByUuidModalWidget = () => {
@@ -37,40 +37,35 @@ export const EditNodeByUuidModalWidget = () => {
     }
 
     return (
-        <Modal.Stack>
-            <Modal
-                stackId="edit-node"
-                centered
-                fullScreen={isMobile}
-                onClose={handleClose}
-                onExitTransitionEnd={clearInternalStateAndClose}
-                opened={isOpen}
-                size="1000px"
-                title={
-                    <BaseOverlayHeader
-                        iconColor="teal"
-                        IconComponent={TbCpu}
-                        iconVariant="soft"
-                        title={t('edit-node-modal.widget.edit-node')}
-                    />
-                }
-                transitionProps={isMobile ? { transition: 'fade', duration: 200 } : undefined}
-            >
-                {!nodeUuid ? (
-                    <motion.div
-                        animate={{ opacity: 1 }}
-                        initial={{ opacity: 0 }}
-                        transition={{ duration: 0.3 }}
-                    >
-                        <LoaderModalShared h="78vh" />
-                    </motion.div>
-                ) : (
-                    <EditNodeByUuidModalContent
-                        nodeUuid={nodeUuid.nodeUuid}
-                        onClose={handleClose}
-                    />
-                )}
-            </Modal>
-        </Modal.Stack>
+        <NodeFormModal
+            centered
+            fullScreen={isMobile}
+            onClose={handleClose}
+            onExitTransitionEnd={clearInternalStateAndClose}
+            opened={isOpen}
+            size="1000px"
+            stackId="edit-node"
+            title={
+                <BaseOverlayHeader
+                    iconColor="teal"
+                    IconComponent={TbCpu}
+                    iconVariant="soft"
+                    title={t('edit-node-modal.widget.edit-node')}
+                />
+            }
+            transitionProps={isMobile ? { transition: 'fade', duration: 200 } : undefined}
+        >
+            {!nodeUuid ? (
+                <motion.div
+                    animate={{ opacity: 1 }}
+                    initial={{ opacity: 0 }}
+                    transition={{ duration: 0.3 }}
+                >
+                    <LoaderModalShared h="78vh" />
+                </motion.div>
+            ) : (
+                <EditNodeByUuidModalContent nodeUuid={nodeUuid.nodeUuid} onClose={handleClose} />
+            )}
+        </NodeFormModal>
     )
 }
