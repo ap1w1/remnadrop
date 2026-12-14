@@ -17,7 +17,7 @@ const reportsBase = GetTorrentBlockerReportsCommand.ResponseSchema
 const reportRecord = reportsBase.shape.response.shape.records.element
 const reportRow = reportRecord.extend({
     user: reportRecord.shape.user.extend({
-        telegramId: z.number().int().nullish()
+        telegramId: z.number().int().nullable().default(null)
     }),
     report: reportRecord.shape.report.extend({
         device: z.object({

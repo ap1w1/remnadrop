@@ -227,15 +227,16 @@ await context.route('**/*', async route => {
   else if (pathname === '/api/keygen') result={pubKey:'test-public-key'};
   else if (pathname === '/api/node-plugins') result={total:0,nodePlugins:[]};
   else if (pathname === '/api/node-plugins/torrent-blocker/stats') result = {
-    stats: { distinctNodes: 1, distinctUsers: 2, totalReports: 2, reportsLast24Hours: 2 },
+    stats: { distinctNodes: 1, distinctUsers: 3, totalReports: 3, reportsLast24Hours: 3 },
     topUsers: [], topNodes: []
   };
   else if (pathname === '/api/node-plugins/torrent-blocker') result = {
-    total: 2,
-    records: [9123456789, null].map((telegramId, index) => ({
+    total: 3,
+    // Older panels omit telegramId entirely when the row is serialized.
+    records: [9123456789, null, undefined].map((telegramId, index) => ({
       id: index + 1, userId: index + 1, nodeId: 1, createdAt: now,
       node: panelFixtures.node,
-      user: { uuid: index ? '10000000-0000-4000-8000-000000000022' : panelFixtures.user.uuid, username: 'report_user_' + index, telegramId },
+      user: { uuid: index ? '10000000-0000-4000-8000-00000000002' + index : panelFixtures.user.uuid, username: 'report_user_' + index, telegramId },
       report: {
         actionReport: { blocked: true, ip: '192.0.2.10', blockDuration: 60, willUnblockAt: now, processedAt: now, userId: String(index + 1) },
         xrayReport: {
@@ -372,7 +373,9 @@ try {
     await page.reload();
     await visible(telegramId);
     const telegramIndex = await telegramId.evaluate(el => el.closest('td').cellIndex);
-    assert.equal(await page.locator('tbody tr').nth(1).locator('td').nth(telegramIndex).innerText(), '–');
+    for (const index of [1, 2]) {
+      assert.equal(await page.locator('tbody tr').nth(index).locator('td').nth(telegramIndex).innerText(), '–');
+    }
     assert(await raw.evaluate(el => {
       const bounds = el.getBoundingClientRect();
       const cell = el.closest('td').getBoundingClientRect();
