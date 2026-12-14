@@ -11,6 +11,7 @@ interface INode {
 interface IUser {
     uuid: string;
     username: string;
+    telegramId: bigint | null;
 }
 
 export class ExtendedTorrentBlockerReportEntity extends BaseTorrentBlockerReportEntity {

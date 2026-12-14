@@ -4,19 +4,18 @@ import {
 } from '@features/dashboard/users/users-table/model/node-select-item'
 import { MRT_ColumnDef } from '@kastov/mantine-react-table-open'
 import { Group, Text } from '@mantine/core'
-import { GetAllNodesCommand, GetTorrentBlockerReportsCommand } from '@remnawave/backend-contract'
+import { GetAllNodesCommand } from '@remnawave/backend-contract'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { TorrentBlockerReportRow } from '@shared/api/hooks'
 import { CountryFlag } from '@shared/ui/get-country-flag'
 import { formatTimeUtil } from '@shared/utils/time-utils'
 
 export const useTbReportsTableColumns = (nodes?: GetAllNodesCommand.Response['response']) => {
     const { t, i18n } = useTranslation()
 
-    return useMemo<
-        MRT_ColumnDef<GetTorrentBlockerReportsCommand.Response['response']['records'][number]>[]
-    >(
+    return useMemo<MRT_ColumnDef<TorrentBlockerReportRow>[]>(
         () => [
             {
                 id:'device',header:'Device',enableSorting:false,enableColumnFilter:false,size:320,
@@ -44,6 +43,16 @@ export const useTbReportsTableColumns = (nodes?: GetAllNodesCommand.Response['re
                 },
                 mantineTableBodyCellProps: {
                     align: 'center'
+                }
+            },
+            {
+                accessorKey: 'user.telegramId',
+                header: 'Telegram ID',
+                accessorFn: (row) => row.user?.telegramId?.toString() ?? '–',
+                size: 170,
+                mantineTableBodyCellProps: {
+                    align: 'center',
+                    ff: 'monospace'
                 }
             },
             {

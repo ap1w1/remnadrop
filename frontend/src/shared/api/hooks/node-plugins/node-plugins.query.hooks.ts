@@ -8,16 +8,35 @@ import {
 import { keepPreviousData } from '@tanstack/react-query'
 import { z } from 'zod'
 
-const reportsBase=GetTorrentBlockerReportsCommand.ResponseSchema
-const reportRecord=reportsBase.shape.response.shape.records.element
-const reportsWithDevices=reportsBase.extend({response:reportsBase.shape.response.extend({records:z.array(reportRecord.extend({report:reportRecord.shape.report.extend({
-    device:z.object({hwid:z.string(),platform:z.string().nullable(),model:z.string().nullable(),userAgent:z.string().nullable()}).nullable().optional(),
-    deviceIdentification:z.object({status:z.enum(['probable','unknown']),method:z.literal('ip'),candidateCount:z.number()}).optional()
-})}))})})
-
 import { sToMs } from '@shared/utils/time-utils'
 
 import { createGetQueryHook, errorHandler } from '../../tsq-helpers'
+
+// Keep the fork's fields when developing against the published backend contract.
+const reportsBase = GetTorrentBlockerReportsCommand.ResponseSchema
+const reportRecord = reportsBase.shape.response.shape.records.element
+const reportRow = reportRecord.extend({
+    user: reportRecord.shape.user.extend({
+        telegramId: z.number().int().nullish()
+    }),
+    report: reportRecord.shape.report.extend({
+        device: z.object({
+            hwid: z.string(),
+            platform: z.string().nullable(),
+            model: z.string().nullable(),
+            userAgent: z.string().nullable()
+        }).nullish(),
+        deviceIdentification: z.object({
+            status: z.enum(['probable', 'unknown']),
+            method: z.literal('ip'),
+            candidateCount: z.number()
+        }).optional()
+    })
+})
+const reportsWithDevices = reportsBase.extend({
+    response: reportsBase.shape.response.extend({ records: z.array(reportRow) })
+})
+export type TorrentBlockerReportRow = z.infer<typeof reportRow>
 
 export const nodePluginsQueryKeys = createQueryKeys('nodePlugins', {
     getNodePlugin: (route: GetNodePluginCommand.Request) => ({

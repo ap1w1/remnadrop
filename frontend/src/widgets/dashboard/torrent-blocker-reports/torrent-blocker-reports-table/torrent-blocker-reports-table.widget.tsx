@@ -124,6 +124,10 @@ export function TorrentBlockerReportsTableWidget() {
         selectAllMode: 'page',
         state: {
             ...persistedTableState,
+            columnVisibility: {
+                'user.telegramId': false,
+                ...persistedTableState.columnVisibility
+            },
             columnFilterFns,
             isLoading,
             showAlertBanner: isError,
@@ -158,6 +162,7 @@ export function TorrentBlockerReportsTableWidget() {
                 </ActionIcon>
 
                 <ActionIcon
+                    aria-label="Raw Report"
                     color="gray"
                     onClick={async () => {
                         modals.open({
@@ -195,7 +200,7 @@ export function TorrentBlockerReportsTableWidget() {
 
         getRowId: (originalRow) => `${originalRow.id}`,
         displayColumnDefOptions: {
-            'mrt-row-actions': { size: 130 }
+            'mrt-row-actions': { size: 156, minSize: 156 }
         }
     })
 

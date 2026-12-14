@@ -1,6 +1,9 @@
 import { DeleteNodeFeature } from '@features/ui/dashboard/nodes/delete-node'
 import { ResetNodeTrafficFeature } from '@features/ui/dashboard/nodes/reset-node-traffic'
-import { RestartNodeButtonFeature } from '@features/ui/dashboard/nodes/restart-node-button'
+import {
+    RestartNodeButtonFeature,
+    RestartNodeModalFeature
+} from '@features/ui/dashboard/nodes/restart-node-button'
 import { ToggleNodeStatusButtonFeature } from '@features/ui/dashboard/nodes/toggle-node-status-button'
 import { Button, CopyButton, Menu, Modal, SimpleGrid, Stack } from '@mantine/core'
 import { UseFormReturnType } from '@mantine/form'
@@ -76,6 +79,7 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
 
     const isMobile = useIsMobile()
     const [ipOpened, ipModal] = useDisclosure(false)
+    const [restartOpened, restartModal] = useDisclosure(false)
     const footerSize = isMobile ? 'sm' : 'md'
 
     return (
@@ -204,6 +208,12 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
             >
                 <NodeIpPoolCard key={node.uuid} nodeUuid={node.uuid} />
             </Modal>
+            <RestartNodeModalFeature
+                nodeUuid={node.uuid}
+                onClose={restartModal.close}
+                onSuccess={handleClose}
+                opened={restartOpened}
+            />
 
             <ModalFooter isMobile={isMobile}>
                 <Button
@@ -245,7 +255,10 @@ export const BaseNodeForm = <T extends UpdateNodeCommand.Request>(props: IProps<
                             </CopyButton>
                             <ResetNodeTrafficFeature handleClose={handleClose} node={node} />
 
-                            <RestartNodeButtonFeature handleClose={handleClose} node={node} />
+                            <RestartNodeButtonFeature
+                                disabled={node.isDisabled}
+                                onClick={restartModal.open}
+                            />
                             <ToggleNodeStatusButtonFeature handleClose={handleClose} node={node} />
                         </Menu.Dropdown>
                     </Menu>

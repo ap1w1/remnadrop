@@ -211,6 +211,27 @@ await context.route('**/*', async route => {
   }
   else if (pathname === '/api/keygen') result={pubKey:'test-public-key'};
   else if (pathname === '/api/node-plugins') result={total:0,nodePlugins:[]};
+  else if (pathname === '/api/node-plugins/torrent-blocker/stats') result = {
+    stats: { distinctNodes: 1, distinctUsers: 2, totalReports: 2, reportsLast24Hours: 2 },
+    topUsers: [], topNodes: []
+  };
+  else if (pathname === '/api/node-plugins/torrent-blocker') result = {
+    total: 2,
+    records: [9123456789, null].map((telegramId, index) => ({
+      id: index + 1, userId: index + 1, nodeId: 1, createdAt: now,
+      node: panelFixtures.node,
+      user: { uuid: index ? '10000000-0000-4000-8000-000000000022' : panelFixtures.user.uuid, username: 'report_user_' + index, telegramId },
+      report: {
+        actionReport: { blocked: true, ip: '192.0.2.10', blockDuration: 60, willUnblockAt: now, processedAt: now, userId: String(index + 1) },
+        xrayReport: {
+          email: String(index + 1), level: 0, protocol: 'bittorrent', network: 'tcp',
+          source: '192.0.2.10:5000', destination: '192.0.2.20:443', routeTarget: null,
+          originalTarget: null, inboundTag: 'test', inboundName: null, inboundLocal: null,
+          outboundTag: 'RW_TB_OUTBOUND_BLOCK', ts: Math.floor(Date.now() / 1000)
+        }
+      }
+    }))
+  };
   else if (pathname === '/api/nodes/tags') result={tags:[]};
   else if (pathname === `/api/metadata/node/${panelFixtures.node.uuid}`) result={metadata:{}};
   else if (pathname === '/api/infra-billing/providers') result={total:0,providers:[]};
@@ -320,6 +341,31 @@ async function scenario(name, run) {
 }
 
 try {
+  await scenario('torrent-report-columns', async () => {
+    await page.goto(origin + '/dashboard/tools/torrent-blocker-reports');
+    const raw = page.getByRole('button', { name: 'Raw Report', exact: true }).first();
+    await visible(raw);
+    const telegramId = page.getByText('9123456789', { exact: true });
+    assert.equal(await telegramId.count(), 0);
+    await page.getByRole('button', { name: 'Show/Hide columns' }).click();
+    await page.getByRole('switch', { name: 'Telegram ID', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await visible(telegramId);
+    await page.reload();
+    await visible(telegramId);
+    const telegramIndex = await telegramId.evaluate(el => el.closest('td').cellIndex);
+    assert.equal(await page.locator('tbody tr').nth(1).locator('td').nth(telegramIndex).innerText(), '–');
+    assert(await raw.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const cell = el.closest('td').getBoundingClientRect();
+      return bounds.right <= cell.right && bounds.left >= cell.left;
+    }), 'The JSON button must fit inside the Actions column');
+    await raw.click();
+    const dialog = page.getByRole('dialog', { name: 'Raw Report' });
+    await visible(dialog.getByText('bittorrent', { exact: false }).first());
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+  });
   await scenario('monitoring-traffic', async () => {
     await page.goto(origin + '/dashboard/management/monitoring');
     await page.getByRole('button', { name: 'Выбрать все', exact: true }).click();
@@ -360,6 +406,29 @@ try {
     await capture('node-editor-desktop');
   });
   for (const [layout, width] of [['desktop', 1440], ['mobile', 390]]) {
+    await scenario('node-restart-dialog-' + layout, async () => {
+      try {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(origin + '/dashboard/management/nodes');
+        await page.getByText(panelFixtures.node.name, { exact: true }).first().click();
+        const draft = page.getByLabel('Внутреннее имя');
+        await draft.fill('Черновик');
+        const actions = page.getByRole('button', { name: 'Действия', exact: true });
+        await actions.click();
+        await page.getByRole('menuitem', { name: 'Перезапустить', exact: true }).click();
+        const restart = page.getByRole('dialog', { name: /Перезапустить/ });
+        // Trial clicks verify the buttons are on top without sending a restart request.
+        await restart.getByRole('button', { name: /Принудительный/ }).click({ trial: true });
+        await restart.getByRole('button', { name: /Плавный/ }).click({ trial: true });
+        if (layout === 'desktop') await page.keyboard.press('Escape');
+        else await restart.locator('.mantine-Modal-close').click();
+        await restart.waitFor({ state: 'hidden' });
+        await actions.click({ trial: true });
+        assert.equal(await draft.inputValue(), 'Черновик');
+      } finally {
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+    });
     await scenario('node-ip-pool-' + layout, async () => {
       ipVerified = false;
       try {

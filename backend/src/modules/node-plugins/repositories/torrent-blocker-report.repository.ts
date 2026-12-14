@@ -22,6 +22,7 @@ const FILTER_COLUMN_MAP = {
     nodeId: sql.ref('torrent_blocker_reports.node_id'),
     createdAt: sql.ref('torrent_blocker_reports.created_at'),
     'user.username': sql.ref('users.username'),
+    'user.telegramId': sql`users.telegram_id::text`,
     'user.uuid': sql.ref('users.uuid'),
     'node.uuid': sql.ref('nodes.uuid'),
     'node.name': sql.ref('nodes.name'),
@@ -33,6 +34,7 @@ const FILTER_COLUMN_MAP = {
 
 const SORT_COLUMN_MAP: Record<string, string> = {
     'user.username': 'users.username',
+    'user.telegramId': 'users.telegram_id',
     'user.uuid': 'users.uuid',
     'node.uuid': 'nodes.uuid',
     'node.name': 'nodes.name',
@@ -63,6 +65,7 @@ export class TorrentBlockerReportsRepository {
                 'torrentBlockerReports.createdAt',
                 'users.uuid as userUuid',
                 'users.username',
+                'users.telegramId',
                 'nodes.uuid as nodeUuid',
                 'nodes.name as nodeName',
                 'nodes.countryCode',
@@ -122,6 +125,7 @@ export class TorrentBlockerReportsRepository {
                         {
                             username: r.username,
                             uuid: r.userUuid,
+                            telegramId: r.telegramId,
                         },
                         {
                             name: r.nodeName,

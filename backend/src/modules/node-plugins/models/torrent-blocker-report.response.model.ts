@@ -10,6 +10,7 @@ export class TorrentBlockerReportResponseModel {
     public user: {
         uuid: string;
         username: string;
+        telegramId: number | null;
     };
     public node: {
         uuid: string;
@@ -23,7 +24,10 @@ export class TorrentBlockerReportResponseModel {
         this.nodeId = Number(entity.nodeId);
         this.report = entity.report as unknown as ITorrentBlockerReport;
         this.createdAt = entity.createdAt;
-        this.user = entity.user;
+        this.user = {
+            ...entity.user,
+            telegramId: entity.user.telegramId === null ? null : Number(entity.user.telegramId),
+        };
         this.node = entity.node;
     }
 }

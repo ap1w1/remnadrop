@@ -10,6 +10,7 @@ export const TorrentBlockerReportSchema = z.object({
     user: ExtendedUsersSchema.pick({
         uuid: true,
         username: true,
+        telegramId: true,
     }),
     node: NodesSchema.pick({
         uuid: true,

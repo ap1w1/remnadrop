@@ -1,5 +1,4 @@
 import { Stack } from '@mantine/core'
-import { modals } from '@mantine/modals'
 import { useTranslation } from 'react-i18next'
 import { TbAlertCircle, TbRocket } from 'react-icons/tb'
 
@@ -20,10 +19,7 @@ export function RestartNodeModalContentFeature(props: IProps) {
             uuid: nodeUuid
         },
         mutationFns: {
-            onSuccess: async () => {
-                modals.closeAll()
-                handleClose()
-            }
+            onSuccess: handleClose
         }
     }
 
