@@ -2,6 +2,12 @@ import { DrawerStackContext, Modal, ModalProps, ModalStackContext } from '@manti
 import { useModals } from '@mantine/modals'
 import { useContext, useEffect, useEffectEvent } from 'react'
 
+export interface NodeDrawerProps {
+    nodeUuid: string
+    onClose: () => void
+    opened: boolean
+}
+
 function NodeDialog(props: ModalProps) {
     const stack = useContext(ModalStackContext)
     const previewId = useModals().modals.at(-1)?.id
@@ -18,6 +24,7 @@ function NodeDialog(props: ModalProps) {
         if (props.opened && previewId) return registerPreview(previewId)
     }, [props.opened, previewId])
 
+    // Keep node drawers under this provider so only the top dialog handles focus and Escape.
     return (
         <DrawerStackContext.Provider value={stack}>
             <Modal {...props} />

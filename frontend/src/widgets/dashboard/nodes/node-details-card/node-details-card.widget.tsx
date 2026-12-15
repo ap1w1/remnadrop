@@ -258,6 +258,8 @@ export const NodeDetailsCardWidget = memo((props: IProps) => {
                     <Group gap="xs" justify="center">
                         <Tooltip label="Metadata">
                             <ActionIcon
+                                aria-haspopup="dialog"
+                                aria-label="Metadata"
                                 color="teal"
                                 disabled={!metadata}
                                 loading={isMetadataLoading}

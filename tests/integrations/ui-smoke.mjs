@@ -249,7 +249,18 @@ await context.route('**/*', async route => {
     }))
   };
   else if (pathname === '/api/nodes/tags') result={tags:[]};
-  else if (pathname === `/api/metadata/node/${panelFixtures.node.uuid}`) result={metadata:{}};
+  else if (pathname === `/api/metadata/node/${panelFixtures.node.uuid}`) result = { metadata: { source: 'demo_node' } };
+  else if (pathname === `/api/bandwidth-stats/nodes/${panelFixtures.node.uuid}/users`) result = {
+    categories: ['2026-01-01'], sparklineData: [1048576],
+    topUsers: [{ color: '#12b886', username: 'node_usage_demo', total: 1048576 }]
+  };
+  else if (pathname === `/api/ip-control/fetch-users-ips/${panelFixtures.node.uuid}` && method === 'POST') result = { jobId: 'demo-session' };
+  else if (pathname === '/api/ip-control/fetch-users-ips/result/demo-session') result = {
+    isCompleted: true, isFailed: false,
+    result: { success: true, nodeUuid: panelFixtures.node.uuid, users: [
+      { userId: '42', ips: [{ ip: '192.0.2.10', lastSeen: now }] }
+    ] }
+  };
   else if (pathname === '/api/infra-billing/providers') result={total:0,providers:[]};
   else if (pathname === '/api/users') result=method==='POST'?panelFixtures.user:{users:[panelFixtures.user],total:1};
   else if (pathname === '/api/users/tags') result=panelFixtures.tags;
@@ -454,6 +465,69 @@ try {
     }
   });
   for (const [layout, width] of [['desktop', 1440], ['mobile', 390]]) {
+    await scenario('node-details-' + layout, async () => {
+      profileTestNode = {
+        ...panelFixtures.node,
+        configProfile: { activeConfigProfileUuid: topologyProfileId, activeInbounds: [topologyInbound] }
+      };
+      try {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(origin + '/dashboard/management/nodes');
+        await page.getByText(panelFixtures.node.name, { exact: true }).first().click();
+        const editor = page.getByRole('dialog', { name: 'Редактировать ноду' });
+        const draft = editor.getByLabel('Внутреннее имя');
+        await draft.fill('Черновик');
+        const open = async (label, title = label) => {
+          await editor.getByRole('button', { name: label, exact: true }).click();
+          const dialog = page.getByRole('dialog', { name: title, exact: true });
+          // A visible drawer can still be underneath the node editor.
+          await dialog.locator('.mantine-Modal-close, .mantine-Drawer-close').click({ trial: true });
+          assert(await dialog.evaluate(element => {
+            const { x, y, width, height } = element.getBoundingClientRect();
+            return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+          }), `${title} must receive clicks over the editor`);
+          return dialog;
+        };
+        const close = async dialog => {
+          if (layout === 'desktop') await page.keyboard.press('Escape');
+          else await dialog.locator('.mantine-Modal-close, .mantine-Drawer-close').click();
+          await dialog.waitFor({ state: 'hidden' });
+          await editor.getByRole('button', { name: 'Действия', exact: true }).click({ trial: true });
+          assert.equal(await draft.inputValue(), 'Черновик');
+        };
+        const metadata = await open('Metadata');
+        await visible(metadata.getByText(/demo_node/));
+        await close(metadata);
+        const hosts = await open('Связанные хосты');
+        await visible(hosts.getByText('Финляндия', { exact: true }));
+        await capture('node-details-hosts-' + layout);
+        await close(hosts);
+        const usage = await open('Статистика', 'Статистика трафика пользователя');
+        await visible(usage.getByText('node_usage_demo', { exact: true }));
+        await usage.getByLabel('Пользователи', { exact: true }).click();
+        await page.getByRole('option', { name: 'Top 5', exact: true }).click();
+        const period = usage.getByLabel('Использование по периоду');
+        await period.click();
+        const week = page.getByRole('button', { name: '7 дней', exact: true });
+        await week.click({ trial: true });
+        await page.keyboard.press('Escape');
+        await week.waitFor({ state: 'hidden' });
+        await period.click();
+        await week.click();
+        await week.waitFor({ state: 'hidden' });
+        await usage.getByRole('button', { name: 'Обновить', exact: true }).click({ trial: true });
+        await capture('node-details-usage-' + layout);
+        await close(usage);
+        const sessions = await open('Активные сеансы');
+        await sessions.getByRole('button', { name: 'Получить данные' }).click();
+        await visible(sessions.locator('a[href="https://ipinfo.io/192.0.2.10"]'));
+        await capture('node-details-sessions-' + layout);
+        await close(sessions);
+      } finally {
+        profileTestNode = null;
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+    });
     await scenario('node-profile-' + layout, async () => {
       profileTestNode = {
         ...panelFixtures.node,

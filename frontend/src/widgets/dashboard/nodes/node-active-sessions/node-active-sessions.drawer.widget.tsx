@@ -1,3 +1,5 @@
+import type { NodeDrawerProps } from '../node-form-modal'
+
 import { CodeHighlight } from '@mantine/code-highlight'
 import {
     ActionIcon,
@@ -43,12 +45,6 @@ import { formatInt } from '@shared/utils/misc'
 import { NodeActiveSessionItem } from './node-active-session.item.widget'
 import classes from './node-active-sessions.module.css'
 
-interface IProps {
-    nodeUuid: string
-    onClose: () => void
-    opened: boolean
-}
-
 const DOCKER_SNIPPET = `
     cap_add:
       - NET_ADMIN
@@ -56,7 +52,7 @@ const DOCKER_SNIPPET = `
 
 const HIGHLIGHT_SPAN = <Text c="white" component="span" fw={600} size="sm" />
 
-export const NodeActiveSessionsDrawerWidget = (props: IProps) => {
+export const NodeActiveSessionsDrawerWidget = (props: NodeDrawerProps) => {
     const { nodeUuid, opened, onClose } = props
     const { t } = useTranslation()
 
@@ -483,6 +479,7 @@ export const NodeActiveSessionsDrawerWidget = (props: IProps) => {
             opened={opened}
             position="right"
             size="500px"
+            stackId="node-active-sessions"
             styles={{
                 body: {
                     height: 'calc(100% - 60px)',

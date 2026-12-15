@@ -5,8 +5,6 @@ import { Grid, Stack } from '@mantine/core'
 import { GetAllNodesCommand } from '@remnawave/backend-contract'
 import { CreateNodeModalWidget } from '@widgets/dashboard/nodes/create-node-modal'
 import { EditNodeByUuidModalWidget } from '@widgets/dashboard/nodes/edit-node-by-uuid-modal'
-import { LinkedHostsDrawer } from '@widgets/dashboard/nodes/linked-hosts-drawer/linked-hosts-drawer.widget'
-import { NodeUsersUsageDrawer } from '@widgets/dashboard/nodes/node-users-usage-statistic'
 import { NodesDataTableWidget } from '@widgets/dashboard/nodes/nodes-datatable/nodes-datatable.widget'
 import { NodesRealtimeUsageMetrics } from '@widgets/dashboard/nodes/nodes-realtime-metrics'
 import { NodesTableWidget } from '@widgets/dashboard/nodes/nodes-table'
@@ -80,8 +78,6 @@ export default function NodesPageComponent(props: IProps) {
 
             <EditNodeByUuidModalWidget key="edit-node-by-uuid-modal" />
             <CreateNodeModalWidget key="create-node-widget" />
-            <NodeUsersUsageDrawer key="node-users-usage-drawer" />
-            <LinkedHostsDrawer key="linked-hosts-drawer" />
 
             <MultiSelectNodesFeature
                 selectedRecords={selectedRecords}

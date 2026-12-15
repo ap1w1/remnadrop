@@ -1,3 +1,5 @@
+import type { NodeDrawerProps } from '../node-form-modal'
+
 import { ActionIcon, Drawer, Group, Select, Stack } from '@mantine/core'
 import { DatePickerInput, DatesRangeValue } from '@mantine/dates'
 import dayjs from 'dayjs'
@@ -9,8 +11,6 @@ import { useGetStatsNodeUsersUsage } from '@shared/api/hooks'
 import { TopLeaderboardCardShared } from '@shared/ui/leaderboard-item-card'
 import { BaseOverlayHeader } from '@shared/ui/overlays/base-overlay-header'
 import { getDefaultDateRange } from '@shared/utils/time-utils'
-
-import { MODALS, useModalCloseActions, useModalState } from '@entities/dashboard/modal-store'
 
 import { NodeUsersSparklineCardWidget } from './usage-sparkline-card'
 
@@ -27,13 +27,8 @@ const TOP_USERS_LIMIT_OPTIONS = [
 
 const DEFAULT_TOP_USERS_LIMIT = 100
 
-export const NodeUsersUsageDrawer = () => {
+export const NodeUsersUsageDrawer = ({ nodeUuid, onClose, opened }: NodeDrawerProps) => {
     const defaultRange = getDefaultDateRange()
-
-    const { isOpen, internalState: nodeUuid } = useModalState(MODALS.SHOW_NODE_USERS_USAGE_DRAWER)
-    const [handleClose, clearInternalState] = useModalCloseActions(
-        MODALS.SHOW_NODE_USERS_USAGE_DRAWER
-    )
 
     const { t, i18n } = useTranslation()
 
@@ -73,7 +68,7 @@ export const NodeUsersUsageDrawer = () => {
         isRefetching
     } = useGetStatsNodeUsersUsage({
         route: {
-            uuid: nodeUuid?.nodeUuid ?? ''
+            uuid: nodeUuid
         },
         query: {
             start: queryRange.start,
@@ -81,25 +76,25 @@ export const NodeUsersUsageDrawer = () => {
             topUsersLimit
         },
         rQueryParams: {
-            enabled: isOpen && Boolean(nodeUuid?.nodeUuid && queryRange.start && queryRange.end)
+            enabled: opened && Boolean(nodeUuid && queryRange.start && queryRange.end)
         }
     })
 
     return (
         <Drawer
             keepMounted={false}
-            onClose={handleClose}
+            onClose={onClose}
             onExitTransitionEnd={() => {
                 setRawRange([defaultRange.start, defaultRange.end])
                 setQueryRange(defaultRange)
                 setTopUsersLimit(DEFAULT_TOP_USERS_LIMIT)
-                clearInternalState()
             }}
-            opened={isOpen}
+            opened={opened}
             overlayProps={{ backgroundOpacity: 0.6, blur: 0 }}
             padding="lg"
             position="right"
             size="600px"
+            stackId="node-users-usage"
             title={
                 <BaseOverlayHeader
                     iconColor="teal"
@@ -113,6 +108,7 @@ export const NodeUsersUsageDrawer = () => {
                 <Group justify="space-between">
                     <Select
                         allowDeselect={false}
+                        aria-label={t('constants.users')}
                         data={TOP_USERS_LIMIT_OPTIONS}
                         leftSection={<TbUsers size="20px" />}
                         onChange={(value) => setTopUsersLimit(Number(value))}
@@ -123,11 +119,13 @@ export const NodeUsersUsageDrawer = () => {
 
                     <DatePickerInput
                         allowSingleDateInRange
+                        aria-label={t('node-users-usage-drawer.widget.usage-by-period')}
                         dropdownType="modal"
                         headerControlsOrder={['previous', 'next', 'level']}
                         leftSection={<TbCalendar size="20px" />}
                         locale={i18n.language}
                         maxDate={new Date()}
+                        modalProps={{ stackId: 'node-users-usage-period' }}
                         onChange={handleDateRangeChange}
                         presets={[
                             {
@@ -202,6 +200,7 @@ export const NodeUsersUsageDrawer = () => {
                     />
 
                     <ActionIcon
+                        aria-label={t('common.refresh')}
                         loading={isRefetching}
                         onClick={() => refetch()}
                         size="input-md"

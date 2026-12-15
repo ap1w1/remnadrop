@@ -8,8 +8,6 @@ import { StatsWidget } from '@widgets/dashboard/infra-billing/stats-widget/stats
 import { UpdateBillingDateModalWidget } from '@widgets/dashboard/infra-billing/update-billing-date-modal'
 import { ViewInfraProviderDrawerWidget } from '@widgets/dashboard/infra-billing/view-infra-provider-drawer/view-infra-provider.drawer.widget'
 import { EditNodeByUuidModalWidget } from '@widgets/dashboard/nodes/edit-node-by-uuid-modal/edit-node-by-uuid-modal.widget'
-import { LinkedHostsDrawer } from '@widgets/dashboard/nodes/linked-hosts-drawer/linked-hosts-drawer.widget'
-import { NodeUsersUsageDrawer } from '@widgets/dashboard/nodes/node-users-usage-statistic/node-users-usage-drawer.widget'
 import { NodesUsersUsageStatisticsDrawer } from '@widgets/dashboard/nodes/nodes-users-usage-statistics/nodes-users-usage-statistics.drawer'
 import { motion } from 'motion/react'
 import { useLayoutEffect } from 'react'
@@ -61,8 +59,6 @@ export const InfraBillingPageComponent = () => {
             <CreateInfraBillingNodeModalWidget />
 
             <EditNodeByUuidModalWidget key="edit-node-by-uuid-modal" />
-            <NodeUsersUsageDrawer key="node-users-usage-drawer" />
-            <LinkedHostsDrawer key="linked-hosts-drawer" />
             <NodesUsersUsageStatisticsDrawer key="nodes-users-usage-statistics-drawer" />
         </Page>
     )

@@ -1,9 +1,9 @@
 import { ActionIcon, Tooltip } from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
+import { LinkedHostsDrawer } from '@widgets/dashboard/nodes/linked-hosts-drawer'
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TbServerCog } from 'react-icons/tb'
-
-import { MODALS, useModalsStoreOpenWithData } from '@entities/dashboard/modal-store'
 
 import { IProps } from './interfaces'
 
@@ -11,23 +11,25 @@ const GetNodeLinkedHostsFeatureComponent = (props: IProps) => {
     const { nodeUuid } = props
     const { t } = useTranslation()
 
-    const openModalWithData = useModalsStoreOpenWithData()
+    const [opened, { open, close }] = useDisclosure()
+    const label = t('get-node-linked-hosts.feature.linked-hosts')
 
     return (
-        <Tooltip label={t('get-node-linked-hosts.feature.linked-hosts')}>
-            <ActionIcon
-                color="cyan"
-                onClick={() => {
-                    openModalWithData(MODALS.SHOW_NODE_LINKED_HOSTS_DRAWER, {
-                        nodeUuid
-                    })
-                }}
-                size="lg"
-                variant="soft"
-            >
-                <TbServerCog size="22px" />
-            </ActionIcon>
-        </Tooltip>
+        <>
+            <Tooltip label={label}>
+                <ActionIcon
+                    aria-haspopup="dialog"
+                    aria-label={label}
+                    color="cyan"
+                    onClick={open}
+                    size="lg"
+                    variant="soft"
+                >
+                    <TbServerCog size="22px" />
+                </ActionIcon>
+            </Tooltip>
+            <LinkedHostsDrawer nodeUuid={nodeUuid} onClose={close} opened={opened} />
+        </>
     )
 }
 

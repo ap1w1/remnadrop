@@ -17,6 +17,8 @@ export function GetActiveSessionsOnNodeFeature(props: IProps) {
         <>
             <Tooltip label={t('get-user-usage.feature.active-sessions')}>
                 <ActionIcon
+                    aria-haspopup="dialog"
+                    aria-label={t('get-user-usage.feature.active-sessions')}
                     color="indigo"
                     onClick={activeSessionsModalHandlers.open}
                     size="lg"
