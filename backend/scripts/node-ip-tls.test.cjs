@@ -94,8 +94,9 @@ test('a spare IP must reach the same node, not just another node of this panel',
         nodes: { findUnique: async () => primary },
         $queryRaw: async () => [{ id: entryId, ip, is_active: false }],
         $executeRaw: async (sql, ...values) => {
-            assert.match(sql[0], /^UPDATE node_ip_pool SET tcp_reachable=/);
-            updates.push(values);
+            assert.match(sql.join(' '), /UPDATE node_ip_pool SET tcp_reachable=/);
+            updates.push(values.slice(-5));
+            return 1;
         },
         $transaction: () => assert.fail('must not change hosts after the endpoint changes'),
     }, {
@@ -107,10 +108,10 @@ test('a spare IP must reach the same node, not just another node of this panel',
         },
     });
     assert.equal((await service.probe(nodeUuid, ip)).response.tcp_reachable, true);
-    assert.deepEqual(updates[0], [true, null, current.fingerprint, nodeUuid, ip]);
+    assert.deepEqual(updates[0], [true, null, current.fingerprint, entryId, ip]);
     spare = other;
     await assert.rejects(service.rotate(nodeUuid, entryId), /IP belongs to a different node/);
-    assert.deepEqual(updates[1], [false, 'IP belongs to a different node', null, nodeUuid, ip]);
+    assert.deepEqual(updates[1], [false, 'IP belongs to a different node', null, entryId, ip]);
     assert.equal(current.requests.length, 3);
     assert.equal(other.requests.length, 1);
 });

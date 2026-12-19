@@ -8,10 +8,11 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { GetSystemStatsCommand } from '@remnawave/node-contract';
 
 import { AxiosService, INodeConnectionOpts } from '@common/axios';
+import { PrismaService } from '@common/database/prisma.service';
 import { RawCacheService } from '@common/raw-cache';
 import { CACHE_KEYS, CACHE_KEYS_TTL, EVENTS } from '@libs/contracts/constants';
 
-import { NodeEvent } from '@integration-modules/notifications/interfaces';
+import { NodeEvent, NodeIpv6Event } from '@integration-modules/notifications/interfaces';
 
 import { UpdateNodeCommand } from '@modules/nodes/commands/update-node';
 
@@ -33,6 +34,7 @@ export class NodeHealthCheckQueueProcessor extends WorkerHost {
         private readonly axios: AxiosService,
         private readonly nodesQueuesService: NodesQueuesService,
         private readonly rawCacheService: RawCacheService,
+        private readonly db: PrismaService,
     ) {
         super();
     }
@@ -50,8 +52,11 @@ export class NodeHealthCheckQueueProcessor extends WorkerHost {
 
                 switch (statResult.isOk) {
                     case true:
+                        if (statResult.response.response.xrayInfo) {
+                            await this.recordRoute(nodeUuid, connectionOpts, statResult.response.isUsingBackupIpv6);
+                        }
                         return await this.handleConnectedNode(
-                            connectionOpts,
+                            { ...connectionOpts, isUsingBackupIpv6: statResult.response.isUsingBackupIpv6 },
                             nodeUuid,
                             isConnected,
                             statResult.response.response,
@@ -82,6 +87,33 @@ export class NodeHealthCheckQueueProcessor extends WorkerHost {
                 `Error handling "${NODES_JOB_NAMES.NODE_HEALTH_CHECK}" job: ${error}`,
             );
             return;
+        }
+    }
+
+    private async recordRoute(nodeUuid: string, opts: INodeConnectionOpts, usingBackup: boolean) {
+        if (!opts.backupIpv6 || opts.ipv6FailoverEnabled === false ||
+            Boolean(opts.isUsingBackupIpv6) === usingBackup) return;
+        try {
+            // A late health job must not overwrite newer settings or emit a second notification.
+            const [node] = await this.db.nodes.updateManyAndReturn({
+                where: {
+                    uuid: nodeUuid, isDisabled: false,
+                    address: opts.address, port: opts.port,
+                    proxyUrl: opts.proxyUrl ?? null, backupProxyUrl: opts.backupProxyUrl ?? null,
+                    backupIpv6: opts.backupIpv6, ipv6FailoverEnabled: true,
+                    ipv6AutoReturn: opts.ipv6AutoReturn ?? true,
+                    isUsingBackupIpv6: !usingBackup,
+                },
+                data: { isUsingBackupIpv6: usingBackup },
+                select: { uuid: true, name: true },
+            });
+            if (node) {
+                const event = new NodeIpv6Event(node, usingBackup);
+                this.eventEmitter.emit(event.eventName, event);
+                this.logger.log(`Node ${nodeUuid} management switched to ${usingBackup ? 'IPv6 backup' : 'primary'}`);
+            }
+        } catch {
+            this.logger.warn(`Cannot record management route for node ${nodeUuid}, will retry on next check`);
         }
     }
 

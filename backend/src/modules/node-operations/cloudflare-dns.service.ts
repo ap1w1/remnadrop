@@ -16,8 +16,16 @@ type Link = {
     hostUuid: string; hostName: string; nodeUuid: string; nodeName: string; names: string[];
     recordRefs: { accountId: string; zoneId: string; recordId: string }[];
 };
-export type CloudflareRecordTarget = { accountId: string; zoneId: string; recordId: string };
+export type CloudflareRecordTarget = { accountId: string; zoneId: string; recordId: string; domain?: string };
 export type CloudflareRecordChange = CloudflareRecordTarget & { newIp: string; expectedOldIp?: string };
+export type CloudflareRotationPreview = {
+    previousIp: string; ttlSeconds: number; domains: string[]; verifyDomains: string[]; revision: string;
+};
+type RotationRecord = CloudflareRecordTarget & {
+    name: string; type: 'A' | 'CNAME'; content: string; ttl: number; proxied: boolean;
+};
+const recordKey = (ids: CloudflareRecordTarget) => [ids.accountId, ids.zoneId, ids.recordId].join('/');
+const dnsTtl = (record: DnsRecord) => record.proxied || !Number.isInteger(record.ttl) || record.ttl <= 1 ? 300 : record.ttl;
 type ApiPayload<T> = { success: boolean; result: T; result_info?: { total_pages?: number; total_count?: number; page?: number } };
 const LEGACY_ACCOUNT = '00000000-0000-4000-8000-000000000001';
 const hex32 = /^[0-9a-f]{32}$/i;
@@ -26,7 +34,7 @@ const domainPattern = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 const canonical = (value: string) => value.trim().toLowerCase().replace(/\.$/, '');
 function namesFor(value: string): string[] {
     return value.split(/[,;\s]+/).map(v => v.replace(/^https?:\/\//, '').split('/')[0].split(':')[0])
-        .map(canonical).filter(v => domainPattern.test(v));
+        .map(canonical).filter(v => domainPattern.test(v) && !isIP(v));
 }
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Не удалось выполнить запрос Cloudflare';
 
@@ -348,6 +356,9 @@ export class CloudflareDnsService {
         const record = await this.call<DnsRecord>(token, `/zones/${ids.zoneId}/dns_records/${ids.recordId}`);
         if (record.id.toLowerCase() !== ids.recordId || (record.zone_id && record.zone_id.toLowerCase() !== ids.zoneId))
             throw new ConflictException('DNS-запись принадлежит другому домену');
+        // A saved automation remembers the hostname. Cloudflare can keep the same record id after a rename.
+        if (input.domain !== undefined && (typeof input.domain !== 'string' || canonical(input.domain) !== canonical(record.name)))
+            throw new ConflictException('Имя DNS-записи изменилось. Выберите запись заново');
         if (!['A', 'AAAA'].includes(record.type) || isIP(record.content) !== (record.type === 'A' ? 4 : 6))
             throw new BadRequestException('IP можно изменить только у записи A или AAAA');
         return { ids, account, token, zone, record };
@@ -379,13 +390,19 @@ export class CloudflareDnsService {
     private async writeRecord(target: Awaited<ReturnType<CloudflareDnsService['readTarget']>>, newIp: string, source: string, nodeUuid?: string) {
         const { ids, account, token, record } = target;
         const current = await this.call<DnsRecord>(token, `/zones/${ids.zoneId}/dns_records/${ids.recordId}`);
-        if (current.id !== record.id || current.type !== record.type || current.content !== record.content || canonical(current.name) !== canonical(record.name))
+        if (current.id !== record.id || current.type !== record.type || current.content !== record.content ||
+            canonical(current.name) !== canonical(record.name) || (current.zone_id && current.zone_id.toLowerCase() !== ids.zoneId) ||
+            (source === 'ip_rotation' && (dnsTtl(current) !== dnsTtl(record) || !!current.proxied !== !!record.proxied)))
             throw new ConflictException('DNS-запись изменилась во время подготовки операции. Обновите данные');
         if (record.content === newIp) return { response: { updated: false, noop: true, ...ids, domain: record.name, oldIp: record.content, newIp } };
         const event = { ...ids, accountName: account.name, recordName: record.name, nodeUuid, oldIp: record.content, newIp, source };
         await this.persistEnvironmentAccount(account);
         try {
-            await this.call(token, `/zones/${ids.zoneId}/dns_records/${ids.recordId}`, { method: 'PATCH', body: JSON.stringify({ content: newIp }) });
+            const changed = await this.call<DnsRecord>(token, `/zones/${ids.zoneId}/dns_records/${ids.recordId}`, { method: 'PATCH', body: JSON.stringify({ content: newIp }) });
+            if (source === 'ip_rotation' && (changed?.id !== record.id || changed.content !== newIp ||
+                (changed.zone_id && changed.zone_id.toLowerCase() !== ids.zoneId) ||
+                changed.type !== record.type || canonical(changed.name) !== canonical(record.name)))
+                throw new ServiceUnavailableException('Cloudflare не подтвердил смену IP. Проверьте DNS-запись');
         } catch (error) {
             try { await this.log({ ...event, status: 'failed', message: errorMessage(error).slice(0,250) }); }
             catch { this.logger.error('Could not record rejected Cloudflare DNS write in audit'); }
@@ -411,26 +428,141 @@ export class CloudflareDnsService {
         if (matches.some(link => link.nodeUuid !== input.nodeUuid.toLowerCase())) throw new ConflictException('DNS-запись используется несколькими нодами. Выберите отдельную запись');
         return this.writeRecord(target, input.newIp, input.source ?? 'manual', input.nodeUuid);
     }
-    async syncAfterRotation(nodeUuid: string, oldIp: string, newIp: string) {
-        if (!uuid.test(nodeUuid) || isIP(oldIp) !== 4 || isIP(newIp) !== 4) throw new BadRequestException('Некорректная нода или IP');
+    // Load enabled zones for linked hosts, including aliases leading into another enabled zone.
+    // Keep other nodes' links to detect a shared origin before making the first change.
+    private async rotationRecords(links: Link[]) {
         const bindings = (await this.bindings()).filter(binding => binding.auto_sync);
-        if (!bindings.length) return { updated: 0, failed: 0, skipped: 0 };
-        const links = (await this.links()).filter(link => link.nodeUuid === nodeUuid.toLowerCase());
-        if (!links.length) return { updated: 0, failed: 0, skipped: 0 };
-        let updated = 0, failed = 0, skipped = 0;
-        for (const binding of bindings) {
-            try {
-                const account = await this.selectedAccount(binding.account_id), records = await this.records(this.decrypt(account), binding.zone_id);
-                for (const record of records.filter(row => row.type === 'A' && row.content === oldIp)) {
-                    if (!this.connected(account.id, binding.zone_id, records, record, links).length) { skipped++; continue; }
-                    try {
-                        await this.replaceIp({ accountId: account.id, zoneId: binding.zone_id, recordId: record.id, nodeUuid, expectedOldIp: oldIp, newIp, source: 'ip_rotation' });
-                        updated++;
-                    } catch { failed++; this.logger.warn('Cloudflare DNS record rotation failed for ' + record.id); }
+        if (!bindings.length) throw new ConflictException('Нет привязанных зон с включённой автосинхронизацией Cloudflare');
+        const names = new Set(links.flatMap(link => link.names));
+        const zones = new Set(links.flatMap(link => link.recordRefs.map(ref => ref.accountId + '/' + ref.zoneId)));
+        const accounts = new Map((await this.accountRows()).map(account => [account.id, account]));
+        const byName = new Map<string, RotationRecord[]>(), byId = new Map<string, RotationRecord>();
+        const pending = new Set(bindings);
+        while (pending.size) {
+            const batch = [...pending].filter(binding => zones.has(binding.account_id + '/' + binding.zone_id) ||
+                [...names].some(name => name === binding.domain || name.endsWith('.' + binding.domain))).slice(0,4);
+            if (!batch.length) break;
+            await Promise.all(batch.map(async binding => {
+                pending.delete(binding);
+                const { account_id: accountId, zone_id: zoneId, domain } = binding;
+                const account = accounts.get(accountId);
+                if (!account) throw new ConflictException('Аккаунт зоны Cloudflare не найден');
+                for (const record of await this.records(this.decrypt(account), zoneId)) {
+                    if (record.type !== 'A' && record.type !== 'CNAME') continue;
+                    const name = canonical(record.name);
+                    if ((record.zone_id && record.zone_id.toLowerCase() !== zoneId) ||
+                        (name !== domain && !name.endsWith('.' + domain)))
+                        throw new ConflictException('Cloudflare вернул запись из другой зоны');
+                    const row: RotationRecord = {
+                        accountId, zoneId, recordId: record.id.toLowerCase(), name, type: record.type,
+                        content: canonical(record.content), ttl: dnsTtl(record), proxied: !!record.proxied,
+                    };
+                    if (row.type === 'CNAME') names.add(row.content);
+                    byId.set(recordKey(row), row);
+                    const entries = byName.get(name) ?? [];
+                    entries.push(row);
+                    byName.set(name, entries);
                 }
-            } catch { failed++; this.logger.warn('Cloudflare DNS zone rotation failed for ' + binding.zone_id); }
+            }));
         }
-        if (failed) throw new ServiceUnavailableException(`Cloudflare DNS: обновлено ${updated}, ошибок ${failed}. Подробности в журнале`);
-        return { updated, failed, skipped };
+        return { byName, byId };
+    }
+
+    private async rotationPlan(nodeUuid: string, oldIp?: string) {
+        if (!uuid.test(nodeUuid) || (oldIp !== undefined && isIP(oldIp) !== 4))
+            throw new BadRequestException('Некорректная нода или IPv4');
+        const node = nodeUuid.toLowerCase(), links = await this.links();
+        if (!links.some(link => link.nodeUuid === node))
+            throw new ConflictException('У ноды нет включённых хостов для обновления DNS');
+        const { byName, byId } = await this.rotationRecords(links);
+        const targets = new Map<string, RotationRecord>(), shared = new Set<string>(), skipped = new Set<string>();
+        const domains = new Set<string>(), verifyDomains = new Set<string>(), proofs = new Set<string>();
+        let ttlSeconds = 0;
+        // Resolve forward from each host. An explicit reference never authorizes other
+        // records with the same content, and an alias never needs its own PATCH.
+        const trace = (link: Link, hostName: string | null, root: RotationRecord) => {
+            const path: RotationRecord[] = [];
+            let record = root;
+            const visited = new Set<string>();
+            while (true) {
+                if (visited.has(record.name)) return;
+                visited.add(record.name);
+                path.push(record);
+                if (record.type === 'A') break;
+                const next = byName.get(record.content);
+                if (!next?.length) return;
+                if (next.length !== 1) {
+                    if (link.nodeUuid === node)
+                        throw new ConflictException('Неоднозначная цепочка CNAME у ' + root.name);
+                    for (const entry of next) shared.add(recordKey(entry));
+                    return;
+                }
+                record = next[0];
+            }
+            const key = recordKey(record);
+            if (link.nodeUuid !== node) { shared.add(key); return; }
+            if (oldIp !== undefined && record.content !== oldIp) { skipped.add(key); return; }
+            if (isIP(record.content) !== 4 || path.some(entry => byName.get(entry.name)?.length !== 1))
+                throw new ConflictException('У ' + record.name + ' нет однозначной A-записи для смены IP');
+            targets.set(key, record);
+            for (const entry of path) ttlSeconds = Math.max(ttlSeconds, entry.ttl);
+            const aliases = hostName ? [hostName] : [...link.names].sort();
+            for (const name of aliases) domains.add(name);
+            if (hostName && !path.some(entry => entry.proxied)) verifyDomains.add(hostName);
+            proofs.add(JSON.stringify([node, link.hostUuid, hostName, aliases, path]));
+        };
+        for (const link of links) {
+            for (const name of link.names) {
+                for (const record of byName.get(name) ?? []) trace(link, name, record);
+            }
+            for (const ref of link.recordRefs) {
+                const record = byId.get(recordKey(ref));
+                if (record) trace(link, null, record);
+            }
+        }
+        if (!targets.size) throw new ConflictException('Нет привязанных A-записей с текущим IP. Проверьте хосты и автосинхронизацию зон Cloudflare');
+        if ([...targets.keys()].some(key => shared.has(key)))
+            throw new ConflictException('DNS-запись используется несколькими нодами. Выберите отдельную запись');
+        const ips = new Set([...targets.values()].map(record => record.content));
+        if (ips.size !== 1) throw new ConflictException('У доменов ноды разные IPv4. Сначала выберите активный адрес');
+        const preview: CloudflareRotationPreview = {
+            previousIp: [...ips][0], ttlSeconds, domains: [...domains].sort(), verifyDomains: [...verifyDomains].sort(),
+            revision: createHash('sha256').update(JSON.stringify([...proofs].sort())).digest('hex'),
+        };
+        return { preview, targets: [...targets.values()], skipped: skipped.size };
+    }
+
+    async previewRotation(nodeUuid: string, oldIp?: string): Promise<CloudflareRotationPreview> {
+        return (await this.rotationPlan(nodeUuid, oldIp)).preview;
+    }
+
+    async syncAfterRotation(nodeUuid: string, oldIp: string, newIp: string, expected?: CloudflareRotationPreview) {
+        if (isIP(oldIp) !== 4 || isIP(newIp) !== 4 || oldIp === newIp)
+            throw new BadRequestException('Для смены IP нужны два разных IPv4');
+        const { preview, targets, skipped } = await this.rotationPlan(nodeUuid, oldIp);
+        if (expected && (expected.previousIp !== oldIp || expected.revision !== preview.revision))
+            throw new ConflictException('Состав DNS-записей или их привязки изменились. Повторите проверку');
+
+        // Check the whole set before writing. writeRecord checks each target again just before PATCH.
+        const prepared = [];
+        for (const row of targets) {
+            const target = await this.readTarget(row);
+            const { record } = target;
+            if (record.type !== 'A' || canonical(record.name) !== row.name || record.content !== oldIp ||
+                dnsTtl(record) !== row.ttl || !!record.proxied !== row.proxied)
+                throw new ConflictException('DNS-запись изменилась во время проверки. Повторите проверку');
+            prepared.push(target);
+        }
+        let updated = 0;
+        for (const target of prepared) {
+            try {
+                const result = await this.writeRecord(target, newIp, 'ip_rotation', nodeUuid);
+                if (!result.response.updated) throw new ConflictException('Запись не изменилась');
+                updated++;
+            } catch (error) {
+                throw new ServiceUnavailableException(`Cloudflare DNS обновил ${updated} из ${prepared.length}. ${errorMessage(error)}`);
+            }
+        }
+        return { updated, failed: 0, skipped, ttlSeconds: preview.ttlSeconds };
     }
 }

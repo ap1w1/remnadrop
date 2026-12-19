@@ -118,8 +118,9 @@ export const NodesHeaderActionButtonsFeature = (props: IProps) => {
             )}
 
             <ActionIconGroup>
-                <Tooltip label="Toggle view mode">
+                <Tooltip label="Переключить вид списка нод">
                     <ActionIcon
+                        aria-label="Переключить вид списка нод"
                         color="gray"
                         onClick={() =>
                             setViewMode(

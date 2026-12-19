@@ -1,6 +1,7 @@
 import { BadRequestException, Body, CanActivate, Controller, ExecutionContext, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { PrismaService } from '@common/database/prisma.service';
+import { NODE_CONNECTION_SELECT } from '@common/helpers/node-connection';
 import { NodesQueuesService } from '@queue/_nodes';
 import { UsersService } from '@modules/users/users.service';
 import { LimiterService, limiterSubscriptionUrl } from './limiter.service';
@@ -114,11 +115,10 @@ export class LimiterBridgeController {
    if(body?.dropBy?.by!=='userIds'||body?.targetNodes?.target!=='allNodes')throw new BadRequestException('Only userIds/allNodes are supported');
    const ids=numericIds(body.dropBy.userIds);
    const active=await this.db.nodes.findMany({where:{isConnected:true,isDisabled:false,port:{not:null}},
-     select:{address:true,port:true,proxyUrl:true,backupProxyUrl:true}});
+     select:NODE_CONNECTION_SELECT});
    for(const node of active){
      if(node.port===null)continue;
-     await this.queues.dropUsersConnections({data:{userIds:ids.map(String)},
-       node:{address:node.address,port:node.port,proxyUrl:node.proxyUrl,backupProxyUrl:node.backupProxyUrl}});
+     await this.queues.dropUsersConnections({data:{userIds:ids.map(String)},node});
    }
    return {response:{eventSent:true}};
  }

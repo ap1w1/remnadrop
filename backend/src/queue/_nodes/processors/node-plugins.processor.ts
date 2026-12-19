@@ -6,6 +6,7 @@ import { QueryBus } from '@nestjs/cqrs';
 
 import { INodeConnectionOpts } from '@common/axios';
 import { AxiosService } from '@common/axios/axios.service';
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 import { EVENTS } from '@libs/contracts/constants/events/events';
 
 import { GetPluginByUuidQuery } from '@modules/node-plugins/queries/get-plugin-by-uuid';
@@ -68,12 +69,7 @@ export class NodePluginsProcessor extends WorkerHost {
                     {
                         plugin: null,
                     },
-                    {
-                        address: node.address,
-                        port: node.port,
-                        proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                    },
+                    getNodeConnectionOpts(node),
                 );
 
                 if (!response.isOk) {
@@ -107,12 +103,7 @@ export class NodePluginsProcessor extends WorkerHost {
                         name: nodePlugin.name,
                     },
                 },
-                {
-                    address: node.address,
-                    port: node.port,
-                    proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                },
+                getNodeConnectionOpts(node),
             );
 
             if (!syncNodePluginsResponse.isOk) {

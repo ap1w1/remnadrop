@@ -52,3 +52,19 @@ test('hidden enabled host with inbound is allowed for a temporary DPI-only user'
   assert.equal(hostQuery.returnDisabledHosts,false);
   assert.equal(insertions,1);
 });
+
+test('a missing, malformed or increased second quote prevents billing for automated DPI', async()=>{
+  const service=new DpiCheckerService({}, {}, {}, {}, {}, {});
+  service.job=async()=>({status:'prepared',created_at:new Date(),location:'russia',pop_ids:[1]});
+  service.keys=async()=>['fixture'];
+  for (const quote of [undefined,null,'',false,'unknown',-1,0.16]) {
+    let charges=0;
+    service.api=async path=>{
+      if(path==='/checks/estimate') return {estimated_cost:quote,affordable:true};
+      charges++;
+      throw new Error('unexpected charge');
+    };
+    await assert.rejects(service.start('fixture',0.15), /бюджета/);
+    assert.equal(charges,0);
+  }
+});

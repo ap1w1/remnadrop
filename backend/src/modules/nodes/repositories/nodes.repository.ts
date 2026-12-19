@@ -9,6 +9,11 @@ import { INodeConnectionOpts } from '@common/axios';
 import { TxKyselyService } from '@common/database';
 import { getKyselyUuid } from '@common/helpers/kysely/get-kysely-uuid';
 import { values } from '@common/helpers/kysely/values';
+import {
+    getNodeConnectionOpts,
+    NODE_CONNECTION_COLUMNS,
+    NODE_CONNECTION_SELECT,
+} from '@common/helpers/node-connection';
 import { ICrud } from '@common/types/crud-port';
 
 import { NodesEntity } from '../entities/nodes.entity';
@@ -55,9 +60,16 @@ export class NodesRepository implements ICrud<NodesEntity> {
         return new NodesEntity(result);
     }
 
-    public async findConnectedNodes(): Promise<NodesEntity[]> {
+    public async usedByQuotaTemplate(nodeUuid: string): Promise<boolean> {
+        return Boolean(await this.prisma.tx.quotaTemplateTarget.findFirst({
+            where: { nodeUuid }, select: { templateUuid: true },
+        }));
+    }
+
+    public async findConnectedNodes(targetNodes?: string[]): Promise<NodesEntity[]> {
         const nodesList = await this.prisma.tx.nodes.findMany({
             where: {
+                ...(targetNodes ? { uuid: { in: targetNodes } } : {}),
                 isConnected: true,
                 isDisabled: false,
                 isConnecting: false,
@@ -79,10 +91,7 @@ export class NodesRepository implements ICrud<NodesEntity> {
                 'consumptionMultiplier',
                 'nodeConsumptionMultiplier',
                 'id',
-                'address',
-                'port',
-                'proxyUrl',
-                'backupProxyUrl',
+                ...NODE_CONNECTION_COLUMNS,
             ])
             .where('isConnected', '=', true)
             .where('isDisabled', '=', false)
@@ -95,19 +104,14 @@ export class NodesRepository implements ICrud<NodesEntity> {
             consumptionMultiplier: value.consumptionMultiplier,
             nodeConsumptionMultiplier: value.nodeConsumptionMultiplier,
             id: value.id,
-            connectionOpts: {
-                address: value.address,
-                port: value.port,
-                proxyUrl: value.proxyUrl,
-                backupProxyUrl: value.backupProxyUrl,
-            },
+            connectionOpts: getNodeConnectionOpts(value),
         }));
     }
 
     public async findEnabledNodesPartial(): Promise<IGetEnabledNodesPartialResponse[]> {
         const nodesList = await this.qb.kysely
             .selectFrom('nodes')
-            .select(['uuid', 'isConnected', 'address', 'port', 'proxyUrl', 'backupProxyUrl'])
+            .select(['uuid', 'isConnected', ...NODE_CONNECTION_COLUMNS])
             .where('isDisabled', '=', false)
             .where('isConnecting', '=', false)
             .execute();
@@ -115,16 +119,11 @@ export class NodesRepository implements ICrud<NodesEntity> {
         return nodesList.map((value) => ({
             uuid: value.uuid,
             isConnected: value.isConnected,
-            connectionOpts: {
-                address: value.address,
-                port: value.port,
-                proxyUrl: value.proxyUrl,
-                backupProxyUrl: value.backupProxyUrl,
-            },
+            connectionOpts: getNodeConnectionOpts(value),
         }));
     }
 
-    public async findConnectedNodesWithoutInbounds(): Promise<
+    public async findConnectedNodesWithoutInbounds(targetNodes?: string[]): Promise<
         {
             uuid: string;
             connectionOpts: INodeConnectionOpts;
@@ -133,12 +132,10 @@ export class NodesRepository implements ICrud<NodesEntity> {
         const result = await this.prisma.tx.nodes.findMany({
             select: {
                 uuid: true,
-                address: true,
-                port: true,
-                proxyUrl: true,
-                backupProxyUrl: true,
+                ...NODE_CONNECTION_SELECT,
             },
             where: {
+                ...(targetNodes ? { uuid: { in: targetNodes } } : {}),
                 isConnected: true,
                 isDisabled: false,
                 activeConfigProfileUuid: {
@@ -149,12 +146,7 @@ export class NodesRepository implements ICrud<NodesEntity> {
 
         return result.map((value) => ({
             uuid: value.uuid,
-            connectionOpts: {
-                address: value.address,
-                port: value.port,
-                proxyUrl: value.proxyUrl,
-                backupProxyUrl: value.backupProxyUrl,
-            },
+            connectionOpts: getNodeConnectionOpts(value),
         }));
     }
 

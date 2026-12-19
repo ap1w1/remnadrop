@@ -3,7 +3,7 @@ export type AutomationAction = (
     | { type: 'dpi_check'; hosts: string[]; location: string; pop_ids?: number[];
         locations?: DpiRegionSelection[]; gate?: {minUnavailableRegions:number; timeoutMinutes:number} }
     | { type: 'hide_hosts' | 'show_hosts'; hosts: string[] }
-    | { type: 'rotate_ip'; updateCloudflare?: boolean }
+    | { type: 'rotate_ip'; updateCloudflare?: boolean; rolling?: { maxAttempts: number; waitMinutes: number } }
     | { type: 'webhook'; url: string }
     | { type: 'cloudflare_dns'; accountId: string; zoneId: string; recordId: string;
         ipSource: 'static' | 'rotated'; newIp?: string; expectedOldIp?: string; domain?: string }
@@ -11,7 +11,7 @@ export type AutomationAction = (
 
 export type AutomationInput = {
     name: string; node_uuid: string | null; node_uuids?:string[]; enabled: boolean;
-    trigger_type: 'online_drop' | 'online_value' | 'node_offline' | 'node_recovered' | 'interval' | 'manual';
+    trigger_type: 'online_drop' | 'online_value' | 'node_offline' | 'ip_unavailable' | 'node_recovered' | 'interval' | 'manual';
     online_operator: 'gt' | 'lt' | 'eq'; online_value: number;
     drop_percent: number; min_online: number; duration_minutes: number;
     cooldown_minutes: number; interval_minutes: number; failure_policy: 'stop' | 'continue';
@@ -28,6 +28,7 @@ export type AutomationNode = { uuid: string; name: string; address?: string | nu
 export type CloudflareAccount = { id: string; name: string }
 export type ExecutionDetail = {
     index?: number; type: string; title?: string; success: boolean; status?: string;
+    attempt?: number; nextCheckAt?: string; costUsd?: number;
     message: string; startedAt?: string; finishedAt?: string; outcome?:'unavailable'|'available'|'unknown'
 }
 export type AutomationExecution = {
@@ -49,7 +50,8 @@ export const actionLabels: Record<AutomationAction['type'], string> = {
     hide_hosts: 'Скрыть хосты', show_hosts: 'Показать хосты', webhook: 'Отправить вебхук'
 }
 export const triggerLabels: Record<AutomationInput['trigger_type'], string> = {
-    online_drop: 'Падение онлайна', online_value: 'Онлайн: больше, меньше или равен', node_offline: 'Нода недоступна', node_recovered: 'Подключение восстановлено', interval: 'По интервалу', manual: 'Вручную'
+    online_drop: 'Падение онлайна', online_value: 'Онлайн: больше, меньше или равен', node_offline: 'Нода недоступна',
+    ip_unavailable: 'Активный IPv4 недоступен', node_recovered: 'Подключение восстановлено', interval: 'По интервалу', manual: 'Вручную'
 }
 export const executionStatuses: Record<string, { label: string; color: string }> = {
     running: { label: 'Выполняется', color: 'blue' }, waiting_dpi: {label:'Ожидание DPI', color:'violet'}, completed: { label: 'Успешно', color: 'teal' },
@@ -65,19 +67,27 @@ export function triggerSummary(rule: AutomationInput) {
     if (rule.trigger_type === 'online_value') return `Онлайн ${rule.online_operator === 'gt' ? '>' : rule.online_operator === 'eq' ? '=' : '<'} ${rule.online_value}`
     if (rule.trigger_type === 'interval') return `Каждые ${rule.interval_minutes} мин`
     if (rule.trigger_type === 'node_offline') return `Недоступна ${rule.duration_minutes} мин`
+    if (rule.trigger_type === 'ip_unavailable') return `Активный IPv4 недоступен ${rule.duration_minutes} мин`
     if (rule.trigger_type === 'node_recovered') return 'Связь с нодой восстановлена'
     return `Онлайн упал на ${rule.drop_percent}% за ${rule.duration_minutes} мин`
 }
 export function actionSummary(action: AutomationAction) {
+    if (action.type === 'rotate_ip') {
+        const dns = action.updateCloudflare ? ' + DNS' : ''
+        return action.rolling
+            ? `Резерв IPv4${dns} · до ${action.rolling.maxAttempts} смен · DPI через ${action.rolling.waitMinutes} мин`
+            : actionLabels.rotate_ip + dns
+    }
     if (action.type === 'cloudflare_dns') return `${action.domain || 'DNS-запись'} → ${action.ipSource === 'rotated' ? 'новый IP ноды' : action.newIp || 'новый IP'}`
     if (action.type === 'dpi_check') return `DPI · ${action.hosts.length} хостов · ${action.locations?.length ?? 1} стран${action.gate ? ` · недоступно в ${action.gate.minUnavailableRegions}+ регионах` : ''}`
     if ('hosts' in action) return `${actionLabels[action.type]} · ${action.hosts.length}`
-    if (action.type === 'webhook') { try { return `Вебхук · ${new URL(action.url).hostname}` } catch { return 'Вебхук' } }
-    return actionLabels[action.type]
+    try { return `Вебхук · ${new URL(action.url).hostname}` } catch { return 'Вебхук' }
 }
 export function apiError(error: unknown, fallback: string) {
-    const message = (error as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message
-    return Array.isArray(message) ? message.join('. ') : message || fallback
+    const data = (error as { response?: { data?: { message?: unknown; error?: unknown } } })?.response?.data
+    const message = data?.message ?? data?.error
+    if (Array.isArray(message)) return message.filter(item => typeof item === 'string').join('. ') || fallback
+    return typeof message === 'string' && message.trim() ? message : fallback
 }
 export function displayDate(value?: string | null) {
     return value ? new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'Ещё не запускалось'

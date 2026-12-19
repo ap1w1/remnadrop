@@ -1,4 +1,4 @@
-import { ActionIcon, Avatar, Badge, Group, MultiSelect, Text, TextInput } from '@mantine/core'
+import { ActionIcon, Avatar, Badge, Group, MultiSelect, Stack, Text, TextInput } from '@mantine/core'
 import {
     GetAllNodesCommand,
     GetConfigProfilesCommand,
@@ -25,6 +25,7 @@ import {
 import { faviconResolver } from '@shared/utils/misc'
 import { formatDurationUtil } from '@shared/utils/time-utils'
 
+import { NodeManagementBadge } from '../node-management-badge'
 import { NodeStatusSimplfiedBadgeWidget } from '../node-status-simplfied-badge'
 
 export type NodeStatusFilter = 'connected' | 'connecting' | 'disabled' | 'disconnected'
@@ -206,7 +207,12 @@ export function getNodesTableColumns(
             accessor: 'address',
             sortable: true,
             title: t('use-nodes-table-widget.address'),
-            render: ({ address, port }) => `${address}:${port}`
+            render: (node) => (
+                <Stack gap={4}>
+                    <span>{node.port ? `${node.address}:${node.port}` : node.address}</span>
+                    <NodeManagementBadge node={node} />
+                </Stack>
+            )
         },
         {
             accessor: 'trafficUsedBytes',

@@ -37,6 +37,8 @@ import { SectionCard } from '@shared/ui/section-card'
 import { prettifyBytesUtil } from '@shared/utils/bytes'
 import { getNodeResetDaysUtil, getXrayUptimeUtil } from '@shared/utils/time-utils'
 
+import { NodeManagementBadge } from '../node-management-badge'
+
 interface IProps {
     node: GetOneNodeCommand.Response['response']
 }
@@ -252,6 +254,12 @@ export const NodeDetailsCardWidget = memo((props: IProps) => {
                     </Group>
                 </Group>
             </SectionCard.Section>
+
+            {node.backupIpv6 && (
+                <SectionCard.Section>
+                    <NodeManagementBadge details node={node} />
+                </SectionCard.Section>
+            )}
 
             <SectionCard.Section>
                 <Group gap="xs" justify="flex-end">

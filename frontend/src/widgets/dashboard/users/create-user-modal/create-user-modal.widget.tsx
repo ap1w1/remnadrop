@@ -17,6 +17,7 @@ import {
     useGetUserTags
 } from '@shared/api/hooks'
 import { useIsMobile } from '@shared/hooks'
+import { useQuotaTemplates } from '@shared/api/hooks/users/quota-templates'
 import {
     AccessSettingsCard,
     ContactInformationCard,
@@ -65,6 +66,7 @@ export const CreateUserModalWidget = () => {
     const { data: internalSquads, isLoading: isInternalSquadsLoading } = useGetInternalSquads()
     const { data: externalSquads } = useGetExternalSquads()
     const { data: nodes = [] } = useGetNodes()
+    const { data: templates = [] } = useQuotaTemplates(isModalOpen)
     const { data: tags, isLoading: isTagsLoading } = useGetUserTags()
     const [nodeQuotaDrafts,setNodeQuotaDrafts]=useState<NodeQuotaDraft[]>([])
     const [nodeQuotaError,setNodeQuotaError]=useState('')
@@ -127,7 +129,7 @@ export const CreateUserModalWidget = () => {
     }
 
     const handleSubmit = form.onSubmit(async (values) => {
-        const {groups,error}=parseNodeQuotaGroups(nodeQuotaDrafts)
+        const {groups,error}=parseNodeQuotaGroups(nodeQuotaDrafts, nodes, templates)
         if(error){setNodeQuotaError(error);return}
         createUser(
             {
@@ -155,7 +157,7 @@ export const CreateUserModalWidget = () => {
             }
         )
     })
-    const quotaEditor=<CreateNodeQuotaGroups value={nodeQuotaDrafts} onChange={drafts=>{setNodeQuotaDrafts(drafts);setNodeQuotaError('')}} nodes={nodes} error={nodeQuotaError}/>
+    const quotaEditor=<CreateNodeQuotaGroups value={nodeQuotaDrafts} onChange={drafts=>{setNodeQuotaDrafts(drafts);setNodeQuotaError('')}} nodes={nodes} templates={templates} error={nodeQuotaError}/>
 
     return (
         <Modal

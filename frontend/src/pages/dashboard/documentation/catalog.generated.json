@@ -1256,6 +1256,62 @@
     },
     {
       "method": "GET",
+      "path": "/api/node-quotas/templates",
+      "summary": "Общие группы квот и количество назначений",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node-quotas/templates",
+      "summary": "Создать группу нод и инбаундов",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "GET",
+      "path": "/api/node-quotas/templates/assignments",
+      "summary": "Квоты пользователей, расход и остаток с фильтрами",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node-quotas/templates/:templateUuid/changes/preview",
+      "summary": "Проверить изменение состава шаблона квоты",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/node-quotas/templates/:templateUuid",
+      "summary": "Изменить название или состав шаблона квоты",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/node-quotas/templates/:templateUuid",
+      "summary": "Удалить группу без назначений",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node-quotas/templates/:templateUuid/preview",
+      "summary": "Проверить перенос лимитов нод в группу",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node-quotas/templates/:templateUuid/migrate",
+      "summary": "Перенести лимиты с сохранением расхода",
+      "category": "node-quotas",
+      "origin": "controller"
+    },
+    {
+      "method": "GET",
       "path": "/api/nodes",
       "summary": "Get all nodes",
       "category": "nodes",
@@ -2153,6 +2209,8 @@
     "node.deleted",
     "node.disabled",
     "node.enabled",
+    "node.ipv6_failover",
+    "node.ipv6_restored",
     "node.modified",
     "node.traffic_notify",
     "node_automation.triggered",

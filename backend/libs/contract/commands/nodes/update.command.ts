@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { NODES_ROUTES, REST_API } from '../../api';
 import { getEndpointDetails } from '../../constants';
-import { NodesSchema } from '../../models';
+import { NodeBackupIpv6Schema, NodesSchema } from '../../models';
 
 export namespace UpdateNodeCommand {
     export const url = REST_API.NODES.UPDATE;
@@ -18,6 +18,9 @@ export namespace UpdateNodeCommand {
     }).extend({
         name: z.optional(z.string().min(3, 'Min. 3 characters').max(30, 'Max. 30 characters')),
         address: z.optional(z.string().min(2, 'Min. 2 characters')),
+        backupIpv6: NodeBackupIpv6Schema.nullable().optional(),
+        ipv6FailoverEnabled: z.boolean().optional(),
+        ipv6AutoReturn: z.boolean().optional(),
         port: z.optional(
             z
                 .number()

@@ -27,6 +27,7 @@ import {
     TbBook2,
     TbFlame,
     TbFolder,
+    TbGauge,
     TbHexagon,
     TbPackage,
     TbRadar2,
@@ -72,6 +73,12 @@ export const useMobileMenuSections = (): MenuItem[] => {
                     href: ROUTES.DASHBOARD.MANAGEMENT.USERS,
                     icon: PiUsers,
                     id: 'users'
+                },
+                {
+                    name: 'Квоты',
+                    href: ROUTES.DASHBOARD.MANAGEMENT.QUOTAS,
+                    icon: TbGauge,
+                    id: 'quotas'
                 },
                 {
                     name: t('constants.internal-squads'),

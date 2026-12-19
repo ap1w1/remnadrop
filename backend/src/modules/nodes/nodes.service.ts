@@ -55,6 +55,10 @@ export class NodesService {
             const nodeEntity = new NodesEntity({
                 ...nodeData,
                 address: nodeData.address.trim(),
+                backupIpv6: nodeData.backupIpv6 ?? null,
+                ipv6FailoverEnabled: nodeData.ipv6FailoverEnabled ?? true,
+                ipv6AutoReturn: nodeData.ipv6AutoReturn ?? true,
+                isUsingBackupIpv6: false,
                 isConnected: false,
                 isConnecting: false,
                 isDisabled: false,
@@ -251,6 +255,10 @@ export class NodesService {
             if (!node) {
                 return fail(ERRORS.NODE_NOT_FOUND);
             }
+            // Deletion runs in a worker after stopping Xray. Check references before enqueueing.
+            if (await this.nodesRepository.usedByQuotaTemplate(uuid)) {
+                return fail(ERRORS.QUOTA_TEMPLATE_IN_USE);
+            }
 
             await this.nodesQueuesService.stopNode({
                 nodeUuid: node.uuid,
@@ -303,9 +311,18 @@ export class NodesService {
                 }
             }
 
+            const address = nodeData.address?.trim();
+            const resetRoute =
+                (address !== undefined && address !== node.address) ||
+                (nodeData.port !== undefined && nodeData.port !== node.port) ||
+                (nodeData.backupIpv6 !== undefined && nodeData.backupIpv6 !== node.backupIpv6) ||
+                nodeData.ipv6FailoverEnabled === false;
+
             const result = await this.nodesRepository.update({
                 ...nodeData,
-                address: nodeData.address ? nodeData.address.trim() : undefined,
+                address,
+                // Leave concurrent health-check results intact on unrelated edits.
+                isUsingBackupIpv6: resetRoute ? false : undefined,
                 trafficLimitBytes: wrapBigInt(nodeData.trafficLimitBytes),
                 consumptionMultiplier: mapDefined(nodeData.consumptionMultiplier, toNano),
                 nodeConsumptionMultiplier: mapDefined(nodeData.nodeConsumptionMultiplier, toNano),

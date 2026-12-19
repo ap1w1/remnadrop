@@ -129,6 +129,7 @@ printf '\nRepeating deployment to verify migration idempotence...\n'
 run_image "$REPEAT" '
   npm run migrate:deploy
   node /checks/application-smoke.cjs verify-upgrade
+  node --test scripts/inbound-quotas.integration.cjs
 '
 
 printf '\nStarting the real API and checking authenticated endpoints...\n'

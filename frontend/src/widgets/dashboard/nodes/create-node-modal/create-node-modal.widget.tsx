@@ -68,6 +68,8 @@ export const CreateNodeModalWidget = () => {
         createNode({
             variables: {
                 ...values,
+                ipv6FailoverEnabled: values.ipv6FailoverEnabled ?? true,
+                ipv6AutoReturn: values.ipv6AutoReturn ?? true,
                 proxyUrl: values.proxyUrl?.trim() || null,
                 backupProxyUrl: values.backupProxyUrl?.trim() || null,
                 name: values.name.trim(),

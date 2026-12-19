@@ -13,6 +13,10 @@ export class NodesEntity implements Nodes {
     public port: null | number;
     public proxyUrl: string | null;
     public backupProxyUrl: string | null;
+    public backupIpv6: string | null;
+    public ipv6FailoverEnabled: boolean;
+    public ipv6AutoReturn: boolean;
+    public isUsingBackupIpv6: boolean;
     public isConnected: boolean;
     public isConnecting: boolean;
     public isDisabled: boolean;

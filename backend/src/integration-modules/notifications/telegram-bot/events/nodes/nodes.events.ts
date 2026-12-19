@@ -5,11 +5,15 @@ import { TypedConfigService } from '@common/config/app-config';
 import { NotificationsConfigService } from '@common/config/common-config';
 import { TNodeEvents } from '@libs/contracts/constants';
 
-import { NodeEvent } from '@integration-modules/notifications/interfaces';
+import { NodeEvent, NodeIpv6Event } from '@integration-modules/notifications/interfaces';
 
 import { TelegramBotLoggerQueueService } from '@queue/notifications/telegram-bot-logger';
 
-import { NODES_EVENTS_TEMPLATES, NodesEventsTemplate } from './nodes.events.templates';
+import {
+    IPV6_EVENTS_TEMPLATES,
+    NODES_EVENTS_TEMPLATES,
+    NodesEventsTemplate,
+} from './nodes.events.templates';
 
 @Injectable()
 export class NodesEvents implements OnApplicationBootstrap {
@@ -30,25 +34,26 @@ export class NodesEvents implements OnApplicationBootstrap {
     }
 
     onApplicationBootstrap(): void {
-        this.registerEnabledListeners();
+        this.registerEnabledListeners(NODES_EVENTS_TEMPLATES);
+        this.registerEnabledListeners(IPV6_EVENTS_TEMPLATES);
     }
 
-    private registerEnabledListeners(): void {
+    private registerEnabledListeners<T extends NodeEvent | NodeIpv6Event>(
+        templates: Record<string, NodesEventsTemplate<T>>,
+    ): void {
         if (!this.chatId) return;
 
-        for (const [eventName, template] of Object.entries(NODES_EVENTS_TEMPLATES)) {
+        for (const [eventName, template] of Object.entries(templates)) {
             if (!this.notificationsConfig.isEnabled(eventName as TNodeEvents, 'telegram')) {
                 this.logger.debug(`Event "${eventName}" is not enabled for Telegram`);
                 continue;
             }
 
-            this.eventEmitter.on(eventName, (event: NodeEvent) =>
-                this.handleEvent(event, template),
-            );
+            this.eventEmitter.on(eventName, (event: T) => this.handleEvent(event, template));
         }
     }
 
-    private async handleEvent(event: NodeEvent, template: NodesEventsTemplate): Promise<void> {
+    private async handleEvent<T>(event: T, template: NodesEventsTemplate<T>): Promise<void> {
         const message = template(event);
 
         if (!message) return;

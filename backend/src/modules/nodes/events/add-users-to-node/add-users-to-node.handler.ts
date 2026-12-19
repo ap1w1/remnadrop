@@ -4,6 +4,7 @@ import { EventsHandler } from '@nestjs/cqrs';
 
 import { AddUsersCommand as AddUsersToNodeCommandSdk } from '@remnawave/node-contract';
 
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 import { isSS2022Method } from '@common/helpers/xray-config/ss-cipher';
 import { getVlessFlowFromDbInbound } from '@common/utils/flow/get-vless-flow';
 
@@ -109,7 +110,7 @@ export class AddUsersToNodeHandler implements IEventHandler<AddUsersToNodeEvent>
                             affectedInboundTags,
                             users: usersForNode,
                         },
-                        node: { address: node.address, port: node.port, proxyUrl: node.proxyUrl, backupProxyUrl: node.backupProxyUrl },
+                        node: getNodeConnectionOpts(node),
                     });
                 }
 
@@ -121,7 +122,7 @@ export class AddUsersToNodeHandler implements IEventHandler<AddUsersToNodeEvent>
                                 hashUuid: u.hashUuid,
                             })),
                         },
-                        node: { address: node.address, port: node.port, proxyUrl: node.proxyUrl, backupProxyUrl: node.backupProxyUrl },
+                        node: getNodeConnectionOpts(node),
                     });
                 }
             }

@@ -25,6 +25,7 @@ import { prettifyBytesUtil, prettySiRealtimeBytesUtil } from '@shared/utils/byte
 import { faviconResolver } from '@shared/utils/misc'
 import { getNodeResetDaysUtil, getXrayUptimeUtil } from '@shared/utils/time-utils'
 
+import { NodeManagementBadge } from '../node-management-badge'
 import { NodeStatusBadgeWidget } from '../node-status-badge'
 import { IProps } from './interfaces'
 import classes from './NodeCard.module.css'
@@ -290,7 +291,7 @@ export const NodeCardWidget = memo((props: IProps) => {
                             </Flex>
                         </div>
 
-                        <div>
+                        <div style={{ minWidth: 0 }}>
                             <Flex align="center" gap="xs">
                                 <PiGlobeSimple className={classes.icon} size={14} />
                                 <Text
@@ -302,6 +303,7 @@ export const NodeCardWidget = memo((props: IProps) => {
                                     {node.address}
                                 </Text>
                             </Flex>
+                            <NodeManagementBadge node={node} />
                         </div>
 
                         <div>
@@ -501,7 +503,8 @@ export const NodeCardWidget = memo((props: IProps) => {
                     </Flex>
 
                     <Box mb="xs">
-                        <Flex align="center" gap="xs">
+                        <Flex align="center" gap="xs" wrap="wrap">
+                            <NodeManagementBadge node={node} />
                             {node.provider && (
                                 <Badge
                                     color="gray"
@@ -532,7 +535,7 @@ export const NodeCardWidget = memo((props: IProps) => {
                                 </Badge>
                             )}
 
-                            {!node.provider && (
+                            {!node.provider && !node.backupIpv6 && (
                                 <Badge
                                     color="gray"
                                     leftSection={

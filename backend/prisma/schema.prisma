@@ -170,6 +170,8 @@ model Keygen {
 
 model Nodes {
   userQuotas UserNodeQuota[]
+  inboundQuotaMembers UserInboundQuotaMember[]
+  quotaTemplateTargets QuotaTemplateTarget[]
   id       BigInt  @unique @default(autoincrement()) @map("id")
   uuid     String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name     String  @unique @map("name")
@@ -177,6 +179,10 @@ model Nodes {
   port     Int?    @map("port")
   proxyUrl String? @map("proxy_url")
   backupProxyUrl String? @map("backup_proxy_url")
+  backupIpv6          String? @map("backup_ipv6")
+  ipv6FailoverEnabled Boolean @default(true) @map("ipv6_failover_enabled")
+  ipv6AutoReturn      Boolean @default(true) @map("ipv6_auto_return")
+  isUsingBackupIpv6   Boolean @default(false) @map("is_using_backup_ipv6")
 
   activeConfigProfileUuid String? @map("active_config_profile_uuid") @db.Uuid
   activePluginUuid        String? @map("active_plugin_uuid") @db.Uuid
@@ -474,7 +480,10 @@ model QuotaSync {
   userUuid String @id @map("user_uuid") @db.Uuid
   revision BigInt @default(1)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  targetNodes String[] @default([]) @map("target_nodes") @db.Uuid
+  priority Int @default(0) @db.SmallInt
   user Users @relation(fields: [userUuid], references: [uuid], onDelete: Cascade)
+  @@index([priority, updatedAt, userUuid], map: "quota_sync_pending_idx")
   @@map("quota_sync")
 }
 
@@ -550,6 +559,8 @@ model ConfigProfileInbounds {
   hosts                        Hosts[]
   configProfileInboundsToNodes ConfigProfileInboundsToNodes[]
   internalSquadInbounds        InternalSquadInbounds[]
+  inboundQuotaGroups           UserNodeQuotaGroup[]
+  quotaTemplateTargets         QuotaTemplateTarget[]
 
   @@unique([tag])
   @@index([profileUuid, uuid])
@@ -767,6 +778,8 @@ model UserNodeQuota {
 model UserNodeQuotaGroup {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userUuid String @map("user_uuid") @db.Uuid
+  inboundUuid String? @map("inbound_uuid") @db.Uuid
+  templateUuid String? @map("template_uuid") @db.Uuid
   name String @db.VarChar(80)
   limitBytes BigInt @map("limit_bytes")
   usedBytes BigInt @default(0) @map("used_bytes")
@@ -777,10 +790,65 @@ model UserNodeQuotaGroup {
   resetAt DateTime? @map("reset_at") @db.Timestamptz
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
   user Users @relation(fields: [userUuid], references: [uuid], onDelete: Cascade)
+  inbound ConfigProfileInbounds? @relation(fields: [inboundUuid], references: [uuid], onDelete: Cascade)
+  template QuotaTemplate? @relation(fields: [templateUuid], references: [id], onDelete: Restrict)
+  inboundMembers UserInboundQuotaMember[]
   nodes UserNodeQuota[]
   @@unique([userUuid, name])
+  @@unique([id, userUuid], map: "user_node_quota_groups_scope_key")
+  @@unique([templateUuid, userUuid])
+  @@index([inboundUuid])
   @@map("user_node_quota_groups")
 }
+
+model QuotaTemplate {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  revision BigInt @default(1)
+  name String @unique @db.VarChar(80)
+  targets QuotaTemplateTarget[]
+  groups UserNodeQuotaGroup[]
+  @@map("quota_templates")
+}
+
+model QuotaTemplateTarget {
+  templateUuid String @map("template_uuid") @db.Uuid
+  nodeUuid String @map("node_uuid") @db.Uuid
+  inboundUuid String @map("inbound_uuid") @db.Uuid
+  template QuotaTemplate @relation(fields: [templateUuid], references: [id], onDelete: Cascade)
+  node Nodes @relation(fields: [nodeUuid], references: [uuid], onDelete: Restrict)
+  inbound ConfigProfileInbounds @relation(fields: [inboundUuid], references: [uuid], onDelete: Restrict)
+  @@id([templateUuid, nodeUuid, inboundUuid])
+  @@index([nodeUuid])
+  @@index([inboundUuid])
+  @@map("quota_template_targets")
+}
+
+model UserInboundQuotaMember {
+  aliasId BigInt @id @default(autoincrement()) @map("alias_id")
+  userUuid String @map("user_uuid") @db.Uuid
+  nodeUuid String @map("node_uuid") @db.Uuid
+  inboundUuid String @map("inbound_uuid") @db.Uuid
+  groupUuid String @map("group_uuid") @db.Uuid
+  usedBytes BigInt @default(0) @map("used_bytes")
+  group UserNodeQuotaGroup @relation(fields: [groupUuid, userUuid], references: [id, userUuid], onDelete: Cascade, map: "user_inbound_quota_members_scope_fkey")
+  node Nodes @relation(fields: [nodeUuid], references: [uuid], onDelete: Cascade)
+  @@unique([userUuid, nodeUuid, inboundUuid], map: "user_inbound_quota_members_binding_key")
+  @@index([groupUuid])
+  @@index([nodeUuid])
+  @@map("user_inbound_quota_members")
+}
+
+// Kept after membership or user deletion to remove stale credentials on nodes.
+model UserInboundQuotaAlias {
+  aliasId BigInt @id @map("alias_id")
+  userUuid String @map("user_uuid") @db.Uuid
+  userId BigInt @map("user_id")
+  nodeUuid String @map("node_uuid") @db.Uuid
+  inboundUuid String @map("inbound_uuid") @db.Uuid
+  @@index([nodeUuid, userId])
+  @@map("user_inbound_quota_aliases")
+}
+
 model NodeQuotaEvent {
   deliveredAt DateTime? @map("delivered_at") @db.Timestamptz
   attempts Int @default(0)
@@ -791,6 +859,9 @@ model NodeQuotaEvent {
   nodeUuid String @map("node_uuid") @db.Uuid
   groupUuid String? @map("group_uuid") @db.Uuid
   groupName String? @map("group_name")
+  inboundUuid String? @map("inbound_uuid") @db.Uuid
+  inboundTag String? @map("inbound_tag")
+  templateUuid String? @map("template_uuid") @db.Uuid
   nodeUuids String[] @default([]) @map("node_uuids") @db.Uuid
   event String
   usedBytes BigInt @map("used_bytes")

@@ -167,6 +167,16 @@ events:
     telegram: true
     webhook: true
 
+  # Panel switched to the node's backup IPv6 address
+  node.ipv6_failover:
+    telegram: true
+    webhook: true
+
+  # Panel switched back to the node's primary address
+  node.ipv6_restored:
+    telegram: true
+    webhook: true
+
   # Triggered when node reaches traffic threshold
   node.traffic_notify:
     telegram: true

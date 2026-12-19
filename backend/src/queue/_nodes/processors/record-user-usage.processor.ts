@@ -1,6 +1,5 @@
 import { Job } from 'bullmq';
 import ems from 'enhanced-ms';
-import { t } from 'try';
 
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
@@ -9,6 +8,8 @@ import { CommandBus } from '@nestjs/cqrs';
 import { GetUsersStatsCommand } from '@remnawave/node-contract';
 
 import { AxiosService } from '@common/axios';
+import { resolveInboundAliases } from '@common/axios/inbound-quota';
+import { PrismaService } from '@common/database/prisma.service';
 import { TypedConfigService } from '@common/config/app-config';
 import { RawCacheService } from '@common/raw-cache';
 import { multiplyConsumption } from '@common/utils/nano';
@@ -41,6 +42,7 @@ export class RecordUserUsageQueueProcessor extends WorkerHost {
         private readonly usersQueuesService: UsersQueuesService,
         private readonly pushFromRedisQueueService: PushFromRedisQueueService,
         private readonly rawCacheService: RawCacheService,
+        private readonly db: PrismaService,
     ) {
         super();
 
@@ -51,17 +53,7 @@ export class RecordUserUsageQueueProcessor extends WorkerHost {
         try {
             const { nodeUuid, connectionOpts, consumptionMultiplier, nodeId } = job.data;
 
-            const response = await this.axios.getUsersStats(
-                {
-                    reset: true,
-                },
-                {
-                    address: connectionOpts.address,
-                    port: connectionOpts.port,
-                    proxyUrl: connectionOpts.proxyUrl,
-                    backupProxyUrl: connectionOpts.backupProxyUrl,
-                },
-            );
+            const response = await this.axios.getUsersStats({ reset: true }, connectionOpts);
 
             switch (response.isOk) {
                 case true:
@@ -113,48 +105,46 @@ export class RecordUserUsageQueueProcessor extends WorkerHost {
                 return;
             }
 
-            const userUsageList: IUserUsageDelta[] = Array.from({
-                length: response.response.users.length,
-            });
-
-            let userUsageIndex = 0;
+            const userUsageList: IUserUsageDelta[] = [];
             let onlineUsers = 0;
 
             const nodeRedisKey = INTERNAL_CACHE_KEYS.NODE_USER_USAGE(nodeId);
 
             const pipeline = this.rawCacheService.createPipeline();
 
-            response.response.users.forEach((user) => {
-                const { ok } = t(() => BigInt(user.username));
+            const aliases = await resolveInboundAliases(this.db, { uuid: nodeUuid },
+                response.response.users.map(row => row.username));
+            const totals = new Map<string, { bytes: number; first: IUserUsageDelta }>();
+            for (const user of response.response.users) {
+                const owner = aliases.get(user.username);
+                const id = owner ?? user.username;
+                if (!/^\d+$/.test(id)) continue;
+                const bytes = user.downlink + user.uplink;
+                if (bytes <= 0) continue;
+                const row: IUserUsageDelta = {
+                    u: id, n: nodeUuid, rawBytes: bytes.toString(), b: '0', skipGlobal: true,
+                    ...(owner ? { inboundAliasId: user.username.slice(1) } : {}),
+                };
+                userUsageList.push(row);
+                const total = totals.get(id);
+                if (total) total.bytes += bytes;
+                else totals.set(id, { bytes, first: row });
+            }
 
-                if (!ok) {
-                    return;
-                }
-
-                const totalBytes = user.downlink + user.uplink;
-
-                if (totalBytes <= 0) {
-                    return;
-                }
-
+            // Apply the ignore floor and multiplier once to the complete user sample.
+            // Splitting Xray labels must not change subscription usage or online counts.
+            for (const [id, { bytes: totalBytes, first }] of totals) {
                 const skipGlobal = totalBytes < this.ignoreBelowBytes;
                 if (!skipGlobal) onlineUsers++;
-
-                pipeline.hincrby(nodeRedisKey, user.username, totalBytes);
-
-                userUsageList[userUsageIndex++] = {
-                    u: user.username,
-                    b: skipGlobal ? '0' : multiplyConsumption(consumptionMultiplier, totalBytes).toString(),
-                    rawBytes: totalBytes.toString(),
-                    skipGlobal,
-                    n: nodeUuid,
-                };
-            });
+                pipeline.hincrby(nodeRedisKey, id, totalBytes);
+                first.b = skipGlobal ? '0' : multiplyConsumption(consumptionMultiplier, totalBytes).toString();
+                first.skipGlobal = skipGlobal;
+            }
 
             pipeline.expire(nodeRedisKey, INTERNAL_CACHE_KEYS_TTL.NODE_USER_USAGE);
 
             // Persist the quota/global accounting job before updating display caches.
-            await this.usersQueuesService.updateUserUsage(userUsageList.slice(0, userUsageIndex));
+            await this.usersQueuesService.updateUserUsage(userUsageList);
 
             await pipeline.exec();
 

@@ -35,12 +35,7 @@ export class NodeUsersQueueProcessor extends WorkerHost {
     private async handleAddUserToNode(job: Job<IAddUserToNodePayload>) {
         try {
             const { data, node } = job.data;
-            const result = await this.axios.addUser(data, {
-                address: node.address,
-                port: node.port,
-                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-            });
+            const result = await this.axios.addUser(data, node);
 
             if (!result.isOk) {
                 this.logger.error(
@@ -59,12 +54,7 @@ export class NodeUsersQueueProcessor extends WorkerHost {
         try {
             const { data, node } = job.data;
 
-            const result = await this.axios.deleteUser(data, {
-                address: node.address,
-                port: node.port,
-                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-            });
+            const result = await this.axios.deleteUser(data, node);
 
             if (!result.isOk) {
                 this.logger.error(

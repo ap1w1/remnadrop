@@ -5,6 +5,7 @@ import { EventsHandler } from '@nestjs/cqrs';
 
 import { AddUserCommand as AddUserToNodeCommandSdk } from '@remnawave/node-contract';
 
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 import {
     getCipherTypeFromString,
     getSsPassword,
@@ -30,7 +31,7 @@ export class AddUserToNodeHandler implements IEventHandler<AddUserToNodeEvent> {
         private readonly queryBus: QueryBus,
         private readonly db: PrismaService,
     ) {}
-    async handle(event: AddUserToNodeEvent, strict = false) {
+    async handle(event: AddUserToNodeEvent, strict = false, targetNodes?: string[]) {
         try {
             const userEntity = await this.queryBus.execute(
                 new GetUserWithResolvedInboundsQuery(event.userUuid),
@@ -47,14 +48,14 @@ export class AddUserToNodeHandler implements IEventHandler<AddUserToNodeEvent> {
                 return;
             }
 
-            const nodes = await this.nodesRepository.findConnectedNodes();
-            const quotaRows=await this.db.$queryRaw<{node_uuid:string}[]>`SELECT node_uuid FROM user_node_quotas WHERE user_uuid=${event.userUuid}::uuid AND blocked`;
-            const blockedNodes=new Set(quotaRows.map(q=>q.node_uuid));
-
+            const nodes = await this.nodesRepository.findConnectedNodes(targetNodes);
             if (nodes.length === 0) {
-                if (strict) throw new Error('No connected nodes; synchronization deferred');
+                // Disconnected targets receive the current snapshot when they start.
+                if (strict && !targetNodes) throw new Error('No connected nodes; synchronization deferred');
                 return;
             }
+            const quotaRows=await this.db.$queryRaw<{node_uuid:string}[]>`SELECT node_uuid FROM user_node_quotas WHERE user_uuid=${event.userUuid}::uuid AND blocked`;
+            const blockedNodes=new Set(quotaRows.map(q=>q.node_uuid));
 
             const userData: AddUserToNodeCommandSdk.Request = {
                 hashData: {
@@ -130,12 +131,7 @@ export class AddUserToNodeHandler implements IEventHandler<AddUserToNodeEvent> {
                                 vlessUuid: event.prevVlessUuid || vlessUuid,
                             },
                         },
-                        node: {
-                            address: node.address,
-                            port: node.port,
-                            proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                        },
+                        node: getNodeConnectionOpts(node),
                     });
 
                     continue;
@@ -143,12 +139,7 @@ export class AddUserToNodeHandler implements IEventHandler<AddUserToNodeEvent> {
 
                 await this.nodesQueuesService.addUserToNode({
                     data: filteredData,
-                    node: {
-                        address: node.address,
-                        port: node.port,
-                        proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                    },
+                    node: getNodeConnectionOpts(node),
                 });
             }
 

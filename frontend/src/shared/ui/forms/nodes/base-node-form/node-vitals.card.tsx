@@ -16,6 +16,7 @@ import { BaseOverlayHeader } from '@shared/ui/overlays/base-overlay-header'
 import { SectionCard } from '@shared/ui/section-card'
 
 import { COUNTRIES } from './constants'
+import { NodeIpv6Fields } from './node-ipv6-fields'
 
 interface IProps<T extends CreateNodeCommand.Request | UpdateNodeCommand.Request> {
     cardVariants: Variants
@@ -107,6 +108,8 @@ export const NodeVitalsCard = <T extends CreateNodeCommand.Request | UpdateNodeC
                                 }}
                             />
                         </Group>
+
+                        <NodeIpv6Fields form={form} />
 
                         <CopyableFieldShared
                             label="Secret Key (SECRET_KEY)"

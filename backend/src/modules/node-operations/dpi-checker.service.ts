@@ -224,7 +224,12 @@ export class DpiCheckerService implements OnModuleInit, OnModuleDestroy {
     // Repeat estimate to protect against balance/tariff changes before billing.
     const estimate=await this.api('/checks/estimate',{method:'POST',body:JSON.stringify({check_type:'vpn',location:job.location,pop_ids:job.pop_ids,keys})});
     if(estimate.affordable===false)throw new BadRequestException('Insufficient DPI Checker balance');
-    if(maxUsd!==undefined && Number(estimate.estimated_cost)>maxUsd)throw new BadRequestException('Automated check cost exceeds configured cap');
+    if(maxUsd!==undefined){
+      const quote=estimate.estimated_cost;
+      const amount=typeof quote==='number'||(typeof quote==='string'&&quote.trim()) ? Number(quote) : NaN;
+      if(!Number.isFinite(amount)||amount<0||!Number.isFinite(maxUsd)||amount>maxUsd)
+        throw new BadRequestException('Не удалось подтвердить стоимость DPI в пределах бюджета');
+    }
     const remote=await this.api('/checks/vpn',{method:'POST',headers:{'Idempotency-Key':job.id},body:JSON.stringify({location:job.location,pop_ids:job.pop_ids,keys})});
     await this.db.$executeRaw`UPDATE dpi_check_jobs SET remote_id=${Number(remote.check_id)},status='pending',updated_at=now() WHERE id=${id}::uuid AND status='prepared'`;
     return {response:{id,remote_id:remote.check_id,status:'pending',estimated_cost:remote.estimated_cost}};

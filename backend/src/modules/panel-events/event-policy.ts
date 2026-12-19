@@ -3,6 +3,8 @@ import { z } from 'zod';
 export const EVENT_TYPES = [
     'node.offline',
     'node.online',
+    'node.ipv6_failover',
+    'node.ipv6_restored',
     'automation.triggered',
     'automation.failed',
     'billing.reminder',

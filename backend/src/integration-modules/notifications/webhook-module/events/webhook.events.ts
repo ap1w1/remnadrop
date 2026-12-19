@@ -15,6 +15,7 @@ import {
     ServiceEvent,
     CustomErrorEvent,
     NodeEvent,
+    NodeIpv6Event,
     CrmEvent,
     UserHwidDeviceEvent,
     TorrentBlockerEvent,
@@ -81,7 +82,7 @@ export class WebhookEvents {
     }
 
     @OnEvent(EVENTS.CATCH_ALL_NODE_EVENTS)
-    async onCatchAllNodeEvents(event: NodeEvent): Promise<void> {
+    async onCatchAllNodeEvents(event: NodeEvent | NodeIpv6Event): Promise<void> {
         try {
             if (!this.notificationsConfig.isEnabled(event.eventName, 'webhook')) {
                 return;
@@ -91,12 +92,14 @@ export class WebhookEvents {
                 scope: EVENTS_SCOPES.NODE,
                 event: event.eventName,
                 timestamp: dayjs().toISOString(),
-                data: instanceToPlain(
-                    new NodeResponseModel(
-                        event.node,
-                        await this.getNodesSystemInfo(event.node.uuid),
-                    ),
-                ),
+                data: event instanceof NodeIpv6Event
+                    ? event.node
+                    : instanceToPlain(
+                          new NodeResponseModel(
+                              event.node,
+                              await this.getNodesSystemInfo(event.node.uuid),
+                          ),
+                      ),
             };
 
             const { json } = serialize(payload);

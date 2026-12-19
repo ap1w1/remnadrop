@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { NODES_ROUTES, REST_API } from '../../api';
 import { getEndpointDetails } from '../../constants';
-import { NodesSchema } from '../../models';
+import { NodeBackupIpv6Schema, NodesSchema } from '../../models';
 export namespace CreateNodeCommand {
     export const url = REST_API.NODES.CREATE;
     export const TSQ_url = url;
@@ -17,6 +17,9 @@ export namespace CreateNodeCommand {
     export const RequestSchema = z.object({
         name: z.string().min(3, 'Minimum 3 characters!').max(30, 'Maximum 30 characters!'),
         address: z.string().min(2, 'Minimum 2 characters!'),
+        backupIpv6: NodeBackupIpv6Schema.nullable().optional(),
+        ipv6FailoverEnabled: z.boolean().optional(),
+        ipv6AutoReturn: z.boolean().optional(),
         port: z
             .number()
             .int()

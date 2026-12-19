@@ -13,6 +13,7 @@ export const ROUTES = {
         MANAGEMENT: {
             ROOT: '/dashboard/management',
             USERS: '/dashboard/management/users',
+            QUOTAS: '/dashboard/management/quotas',
             HOSTS: '/dashboard/management/hosts',
             NODES: '/dashboard/management/nodes',
             SSL_CERTIFICATES: '/dashboard/management/ssl-certificates',

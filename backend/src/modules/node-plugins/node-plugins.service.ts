@@ -7,6 +7,7 @@ import { QueryBus } from '@nestjs/cqrs';
 
 import { fail, ok, TResult } from '@common/types';
 import { PrismaService } from '@common/database/prisma.service';
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 import { GetTorrentBlockerReportsCommand } from '@libs/contracts/commands';
 import { ERRORS } from '@libs/contracts/constants';
 
@@ -273,12 +274,7 @@ export class NodePluginService {
                             data: {
                                 ips: data.command.ips,
                             },
-                            node: {
-                                address: node.address,
-                                port: node.port,
-                                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                            },
+                            node: getNodeConnectionOpts(node),
                         });
                     }
                     break;
@@ -288,24 +284,14 @@ export class NodePluginService {
                             data: {
                                 ips: data.command.ips,
                             },
-                            node: {
-                                address: node.address,
-                                port: node.port,
-                                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                            },
+                            node: getNodeConnectionOpts(node),
                         });
                     }
                     break;
                 case 'recreateTables':
                     for (const node of nodes) {
                         await this.nodeQueuesService.recreateTables({
-                            node: {
-                                address: node.address,
-                                port: node.port,
-                                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                            },
+                            node: getNodeConnectionOpts(node),
                         });
                     }
                     break;

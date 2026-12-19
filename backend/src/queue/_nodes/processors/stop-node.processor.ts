@@ -5,6 +5,7 @@ import { Logger } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 
 import { AxiosService } from '@common/axios';
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 
 import { DeleteNodeByUuidCommand } from '@modules/nodes/commands/delete-node-by-uuid';
 import { UpdateNodeCommand } from '@modules/nodes/commands/update-node';
@@ -44,12 +45,7 @@ export class StopNodeProcessor extends WorkerHost {
                 return true;
             }
 
-            await this.axios.stopXray({
-                address: result.response.address,
-                port: result.response.port,
-                proxyUrl: result.response.proxyUrl,
-                                backupProxyUrl: result.response.backupProxyUrl,
-            });
+            await this.axios.stopXray(getNodeConnectionOpts(result.response));
 
             // TODO: disable plugins?
 

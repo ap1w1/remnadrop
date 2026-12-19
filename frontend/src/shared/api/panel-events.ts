@@ -5,6 +5,8 @@ import { instance } from './axios'
 export const EVENT_LABELS: Record<string, string> = {
     'node.offline': 'Нода недоступна',
     'node.online': 'Связь с нодой восстановлена',
+    'node.ipv6_failover': 'Переход на резервный IPv6',
+    'node.ipv6_restored': 'Возврат на основной адрес',
     'automation.triggered': 'Запуск автоматизации',
     'automation.failed': 'Ошибка автоматизации',
     'billing.reminder': 'Оплата ноды',

@@ -211,6 +211,11 @@ export const ERRORS = {
         message: 'Delete node error',
         httpCode: 500,
     },
+    QUOTA_TEMPLATE_IN_USE: {
+        code: 'QT001',
+        message: 'Нода или инбаунд используется в шаблоне квоты. Проверьте раздел «Квоты».',
+        httpCode: 409,
+    },
     CREATE_HOST_ERROR: {
         code: 'A044',
         message: 'Create host error',

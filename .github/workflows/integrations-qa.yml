@@ -76,7 +76,13 @@ jobs:
           bash tests/integrations/database-smoke.sh remnadrop-integrations-qa
       - name: Panel inbox, login, SSL, quota and monitoring regression tests
         run: |
-          docker run --rm --network none --entrypoint sh remnadrop-integrations-qa -ec 'node --test scripts/panel-events.test.cjs scripts/reality-key.test.cjs scripts/node-quota-usage.test.cjs scripts/node-quota-accounting.test.cjs scripts/node-history.test.cjs'
+          docker run --rm --network none --entrypoint sh remnadrop-integrations-qa -ec 'node --test scripts/panel-events.test.cjs scripts/reality-key.test.cjs scripts/node-quota-usage.test.cjs scripts/node-quota-accounting.test.cjs scripts/inbound-transport.test.cjs scripts/node-ipv6-data.test.cjs scripts/node-history.test.cjs scripts/node-ip-rotation.test.cjs scripts/automation-engine.test.cjs'
+      - name: Node management failover over IPv4 and IPv6 loopback
+        run: |
+          # Docker's "none" network may only provision 127.0.0.1. Keep ::1 available without external routing.
+          network=$(docker network create --internal --ipv6 "node-ipv6-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+          trap 'docker network rm "$network"' EXIT
+          docker run --rm --network "$network" --entrypoint node remnadrop-integrations-qa --test scripts/node-ipv6-transport.test.cjs
       - name: Agent unit tests
         run: |
           python3 -m unittest discover -s backup-agent -p 'test*.py' -v

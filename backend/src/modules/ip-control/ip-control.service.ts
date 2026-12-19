@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { QueryBus } from '@nestjs/cqrs';
 
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 import { fail, ok, TResult } from '@common/types';
 import { ERRORS } from '@libs/contracts/constants';
 
@@ -113,12 +114,7 @@ export class IpControlService {
                             data: {
                                 userIds: userIds.response.map((userId) => userId.toString()),
                             },
-                            node: {
-                                address: node.address,
-                                port: node.port,
-                                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                            },
+                            node: getNodeConnectionOpts(node),
                         });
                     }
 
@@ -129,12 +125,7 @@ export class IpControlService {
                             data: {
                                 ips: data.dropBy.ipAddresses,
                             },
-                            node: {
-                                address: node.address,
-                                port: node.port,
-                                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                            },
+                            node: getNodeConnectionOpts(node),
                         });
                     }
                     break;

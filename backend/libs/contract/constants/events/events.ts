@@ -44,6 +44,8 @@ export const EVENTS = {
         DELETED: 'node.deleted',
         CONNECTION_LOST: 'node.connection_lost',
         CONNECTION_RESTORED: 'node.connection_restored',
+        IPV6_FAILOVER: 'node.ipv6_failover',
+        IPV6_RESTORED: 'node.ipv6_restored',
         TRAFFIC_NOTIFY: 'node.traffic_notify',
     },
     SERVICE: {

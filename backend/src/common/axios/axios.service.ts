@@ -38,7 +38,9 @@ import { GetNodeJwtCommand } from '@modules/keygen/commands/get-node-jwt';
 
 import { fail, ok, TResult } from '../types';
 import { INodeConnectionOpts, IMtlsOptions } from './axios.interfaces';
+import { InboundAccess, mergeIps, resolveInboundAliases } from './inbound-quota';
 import { MtlsSocksProxyAgent } from './mtls-agent';
+import { connectionFailed, managementAdapter, managementUrls, nodeUrl, reserveEnabled } from './node-management-transport';
 
 @Injectable()
 export class AxiosService {
@@ -48,8 +50,6 @@ export class AxiosService {
     private mtlsOptions: IMtlsOptions;
     private nodeAuthReady?: Promise<void>;
     private readonly socksAgentCache = new Map<string, MtlsSocksProxyAgent>();
-    private readonly fallbackAgents = new WeakMap<object, MtlsSocksProxyAgent>();
-    private readonly triedBackup = new WeakSet<object>();
 
     constructor(private readonly commandBus: CommandBus, private readonly db: PrismaService) {
         this.axiosInstance = axios.create({
@@ -58,20 +58,6 @@ export class AxiosService {
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
             },
-        });
-        // Fallback only if the TCP connection could not be established.
-        // Retrying write requests after a timeout/connection reset may duplicate an operation.
-        this.axiosInstance.interceptors.response.use(undefined, async (error: AxiosError) => {
-            const config = error.config;
-            const fallback = config?.httpsAgent && this.fallbackAgents.get(config.httpsAgent);
-            const safeConnectErrors = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ERR_PROXY_CONNECTION_FAILED']);
-            if (!config || !fallback || this.triedBackup.has(config) || error.response || !safeConnectErrors.has(error.code ?? '')) {
-                return Promise.reject(error);
-            }
-            this.triedBackup.add(config);
-            config.httpsAgent = fallback;
-            this.logger.warn('Primary node proxy connection failed; retrying through backup proxy');
-            return this.axiosInstance.request(config);
         });
     }
 
@@ -107,7 +93,7 @@ export class AxiosService {
 
             this.axiosInstance.defaults.httpsAgent = this.createNodeAgent(true);
 
-            this.logger.log('Axios interceptor registered');
+            this.logger.log('Node mTLS configured');
         } catch (error) {
             this.logger.error(`Error in onApplicationBootstrap: ${error}`);
             throw error;
@@ -134,27 +120,20 @@ export class AxiosService {
         return agent;
     }
 
-    private resolveAgentAndUrl(
-        path: string,
-        opts: INodeConnectionOpts,
-    ): { httpsAgent: https.Agent; url: string } {
-        const url = this.getNodeUrl(opts.address, path, opts.port);
-        const httpsAgent = opts.proxyUrl
-            ? this.getProxyAgent(opts.proxyUrl)
-            : opts.backupProxyUrl
-              ? this.createNodeAgent(true)
-              : (this.axiosInstance.defaults.httpsAgent as https.Agent);
-        if (opts.backupProxyUrl && opts.backupProxyUrl !== opts.proxyUrl) {
-            this.fallbackAgents.set(httpsAgent, this.getProxyAgent(opts.backupProxyUrl));
-        }
-        return { httpsAgent, url };
+    private resolveAgentAndUrl(path: string, opts: INodeConnectionOpts) {
+        return this.nodeTransport(opts, managementUrls(opts, path, false));
     }
 
-    private getNodeUrl(url: string, path: string, port: null | number): string {
-        const protocol = 'https';
-        const portSuffix = port ? `:${port}` : '';
-
-        return `${protocol}://${url}${portSuffix}${path}`;
+    private nodeTransport(opts: INodeConnectionOpts, urls: string[]) {
+        const httpsAgent = opts.proxyUrl
+            ? this.getProxyAgent(opts.proxyUrl)
+            : (this.axiosInstance.defaults.httpsAgent as https.Agent);
+        const agents = [httpsAgent];
+        if (opts.backupProxyUrl && opts.backupProxyUrl !== opts.proxyUrl) {
+            agents.push(this.getProxyAgent(opts.backupProxyUrl));
+        }
+        if (urls.length === 1 && agents.length === 1) return { url: urls[0], httpsAgent };
+        return { url: urls[0], httpsAgent, adapter: managementAdapter(urls, agents) };
     }
 
     /*
@@ -165,7 +144,7 @@ export class AxiosService {
         data: StartXrayCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<StartXrayCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(StartXrayCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(StartXrayCommand.url, opts);
 
         try {
             const startTime = getTime();
@@ -183,7 +162,7 @@ export class AxiosService {
                     headers: {
                         'Content-Encoding': 'zstd',
                     },
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
@@ -205,10 +184,10 @@ export class AxiosService {
     }
 
     public async stopXray(opts: INodeConnectionOpts): Promise<TResult<StopXrayCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(StopXrayCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(StopXrayCommand.url, opts);
         try {
             const response = await this.axiosInstance.get<StopXrayCommand.Response>(url, {
-                httpsAgent,
+                ...transport,
             });
 
             return ok(response.data);
@@ -236,13 +215,13 @@ export class AxiosService {
         opts: INodeConnectionOpts,
     ): Promise<TResult<GetNodeHealthCheckCommand.Response['response']>> {
         try {
-            const { url, httpsAgent } = this.resolveAgentAndUrl(
+            const { url, ...transport } = this.resolveAgentAndUrl(
                 GetNodeHealthCheckCommand.url,
                 opts,
             );
             const { data } = await this.axiosInstance.get<GetNodeHealthCheckCommand.Response>(url, {
                 timeout: 15_000,
-                httpsAgent,
+                ...transport,
             });
 
             return ok(data.response);
@@ -269,7 +248,7 @@ export class AxiosService {
         data: GetUsersStatsCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<GetUsersStatsCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(GetUsersStatsCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(GetUsersStatsCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<GetUsersStatsCommand.Response>(
@@ -277,7 +256,7 @@ export class AxiosService {
                 data,
                 {
                     timeout: 15_000,
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
@@ -305,19 +284,21 @@ export class AxiosService {
         data: GetUserIpListCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<GetUserIpListCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(GetUserIpListCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(GetUserIpListCommand.url, opts);
 
         try {
-            const response = await this.axiosInstance.post<GetUserIpListCommand.Response>(
-                url,
-                data,
-                {
-                    timeout: 5_000,
-                    httpsAgent,
-                },
-            );
-
-            return ok(response.data);
+            const access = await InboundAccess.forUsers(this.db, opts.address, [data.userId]);
+            const ids = [data.userId, ...(access.names.get(data.userId) ?? [])];
+            const ips: GetUserIpListCommand.Response['response']['ips'] = [];
+            for (let i = 0; i < ids.length; i += 8) {
+                const batch = await Promise.all(ids.slice(i, i + 8).map(userId =>
+                    this.axiosInstance.post<GetUserIpListCommand.Response>(
+                        url, { ...data, userId }, { timeout: 5_000, ...transport },
+                    ),
+                ));
+                for (const result of batch) ips.push(...result.data.response.ips);
+            }
+            return ok({ response: { ips: mergeIps(ips) } });
         } catch (error) {
             if (error instanceof AxiosError) {
                 return fail(ERRORS.NODE_ERROR_WITH_MSG.withMessage(JSON.stringify(error.message)));
@@ -336,7 +317,7 @@ export class AxiosService {
     public async getUsersIpsList(
         opts: INodeConnectionOpts,
     ): Promise<TResult<GetUsersIpListCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(GetUsersIpListCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(GetUsersIpListCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.get<GetUsersIpListCommand.Response>(
@@ -344,10 +325,25 @@ export class AxiosService {
 
                 {
                     timeout: 10_000,
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
+            const users = response.data.response.users;
+            if (users.some(u => u.userId.startsWith('-'))) {
+                const aliases = await resolveInboundAliases(this.db, opts, users.map(u => u.userId));
+                const byUser = new Map<string, typeof users[number]>();
+                for (const item of users) {
+                    const id = item.userId.startsWith('-') ? aliases.get(item.userId) : item.userId;
+                    if (!id) continue;
+                    const old = byUser.get(id);
+                    if (old) old.ips.push(...item.ips);
+                    else byUser.set(id, { ...item, userId: id, ips: [...item.ips] });
+                }
+                response.data.response.users = [...byUser.values()].map(item => ({
+                    ...item, ips: mergeIps(item.ips),
+                }));
+            }
             return ok(response.data);
         } catch (error) {
             if (error instanceof AxiosError) {
@@ -366,43 +362,40 @@ export class AxiosService {
 
     public async getSystemStats(
         opts: INodeConnectionOpts,
-    ): Promise<TResult<GetSystemStatsCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(GetSystemStatsCommand.url, opts);
-
-        try {
-            const response = await this.axiosInstance.get<GetSystemStatsCommand.Response>(url, {
-                timeout: 15_000,
-                httpsAgent,
-            });
-
-            return ok(response.data);
-        } catch (error) {
-            if (error instanceof AxiosError) {
-                // this.logger.error(`Error in axios request: ${JSON.stringify(error.message)}`);
-
-                if (error.code === '500') {
-                    return fail(
-                        ERRORS.NODE_ERROR_500_WITH_MSG.withMessage(JSON.stringify(error.message)),
-                    );
+    ): Promise<TResult<GetSystemStatsCommand.Response & { isUsingBackupIpv6: boolean }>> {
+        const path = GetSystemStatsCommand.url;
+        const urls = managementUrls(opts, path, true);
+        const reserve = reserveEnabled(opts) ? nodeUrl(opts.backupIpv6, path, opts.port) : null;
+        for (const [index, target] of urls.entries()) {
+            const hasNext = index + 1 < urls.length;
+            const recoveryProbe = hasNext && opts.isUsingBackupIpv6 && target !== reserve;
+            // Keep a working reserve active until the primary returns valid stats.
+            // Unlike usage polls (reset: true), this particular GET is read-only.
+            const deadline = hasNext ? AbortSignal.timeout(3_000) : undefined;
+            try {
+                const { url, ...transport } = this.nodeTransport(opts, [target]);
+                const response = await this.axiosInstance.get<GetSystemStatsCommand.Response>(url, {
+                    ...transport, timeout: 15_000, signal: deadline, proxy: false, maxRedirects: 0,
+                });
+                const stats = response.data?.response;
+                if (recoveryProbe && (!stats?.xrayInfo || !stats.system?.stats)) continue;
+                if (!stats?.system?.stats || stats.xrayInfo === undefined) {
+                    return fail(ERRORS.NODE_ERROR_WITH_MSG.withMessage('Incomplete node system stats'));
                 }
-
-                return fail(ERRORS.NODE_ERROR_WITH_MSG.withMessage(JSON.stringify(error.message)));
-            } else {
-                this.logger.error('Error in getSystemStats:', error);
-
-                return fail(
-                    ERRORS.NODE_ERROR_WITH_MSG.withMessage(
-                        JSON.stringify(error) ?? 'Unknown error',
-                    ),
-                );
+                return ok({ ...response.data, isUsingBackupIpv6: target === reserve });
+            } catch (error) {
+                if (recoveryProbe || (hasNext && (deadline?.aborted || connectionFailed(error)))) continue;
+                const message = error instanceof AxiosError ? error.message : 'Node health check failed';
+                return fail(ERRORS.NODE_ERROR_WITH_MSG.withMessage(message));
             }
         }
+        return fail(ERRORS.NODE_ERROR_WITH_MSG.withMessage('No healthy node management route'));
     }
 
     /** Check the real node API through a temporary address override, without updating DB state. */
     public async probeNodeCertificate(
         opts: INodeConnectionOpts,
-    ): Promise<{ fingerprint: string | null; error: string | null }> {
+    ): Promise<{ fingerprint: string | null; error: string | null; networkError?: true }> {
         let httpsAgent: https.Agent | undefined;
         let backup: MtlsSocksProxyAgent | undefined;
         try {
@@ -415,12 +408,12 @@ export class AxiosService {
                 : this.createNodeAgent(false);
             if (opts.backupProxyUrl && opts.backupProxyUrl !== opts.proxyUrl) {
                 backup = new MtlsSocksProxyAgent(opts.backupProxyUrl, this.mtlsOptions, proxyOptions);
-                this.fallbackAgents.set(httpsAgent, backup);
             }
-            const url = this.getNodeUrl(opts.address, GetSystemStatsCommand.url, opts.port);
+            const url = nodeUrl(opts.address, GetSystemStatsCommand.url, opts.port);
             const response = await this.axiosInstance.get<GetSystemStatsCommand.Response>(url, {
                 timeout: 10_000,
                 httpsAgent,
+                ...(backup ? { adapter: managementAdapter([url], [httpsAgent, backup]) } : {}),
                 proxy: false,
                 maxRedirects: 0,
             });
@@ -438,6 +431,7 @@ export class AxiosService {
             return {
                 fingerprint: null,
                 error: error instanceof AxiosError ? error.message : 'Node API connection failed',
+                ...(connectionFailed(error) ? { networkError: true as const } : {}),
             };
         } finally {
             httpsAgent?.destroy();
@@ -449,14 +443,14 @@ export class AxiosService {
         data: GetCombinedStatsCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<GetCombinedStatsCommand.Response['response']>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(GetCombinedStatsCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(GetCombinedStatsCommand.url, opts);
 
         try {
             const nodeResult = await this.axiosInstance.post<GetCombinedStatsCommand.Response>(
                 url,
                 data,
                 {
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
@@ -486,23 +480,41 @@ export class AxiosService {
      * User management
      */
 
-    private async quotaBlockedUsers(address:string) {
-        const rows=await this.db.$queryRaw<{t_id:bigint}[]>`SELECT u.t_id FROM user_node_quotas q JOIN users u ON u.uuid=q.user_uuid JOIN nodes n ON n.uuid=q.node_uuid WHERE n.address=${address} AND q.blocked`;
-        return new Set(rows.map(r=>r.t_id.toString()));
+    private async quotaBlockedUsers(address: string, ids: string[]) {
+        const rows = await this.db.$queryRaw<{ t_id: bigint }[]>`
+            SELECT u.t_id FROM user_node_quotas q JOIN users u ON u.uuid=q.user_uuid
+            JOIN nodes n ON n.uuid=q.node_uuid
+            WHERE n.address=${address} AND q.blocked AND u.t_id=ANY(${ids}::bigint[])`;
+        return new Set(rows.map(r => r.t_id.toString()));
     }
+
     public async addUser(
         data: AddUserCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<AddUserCommand.Response>> {
-        const blocked=await this.quotaBlockedUsers(opts.address);
-        const username=data.data[0]?.username;
-        if(username && blocked.has(username)) return this.deleteUser({username,hashData:{vlessUuid:data.hashData.vlessUuid}},opts);
-        const { url, httpsAgent } = this.resolveAgentAndUrl(AddUserCommand.url, opts);
+        const username = data.data[0]?.username;
+        const previous = data.hashData.prevVlessUuid ?? data.hashData.vlessUuid;
+        if (username && (await this.quotaBlockedUsers(opts.address, [username])).has(username)) {
+            return this.deleteUser({ username, hashData: { vlessUuid: previous } }, opts);
+        }
+        if (username) {
+            const access = await InboundAccess.forUsers(this.db, opts.address, [username]);
+            const cleanup = access.cleanup(username, previous);
+            if (cleanup.length) {
+                const result = await this.sendAddUsers({
+                    affectedInboundTags: data.data.map(item => item.tag), users: cleanup,
+                }, opts);
+                if (!result.isOk || !result.response.response.success) return result;
+                data = access.projectSingle(data);
+                if (!data.data.length) return result;
+            }
+        }
+        const { url, ...transport } = this.resolveAgentAndUrl(AddUserCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<AddUserCommand.Response>(url, data, {
                 timeout: 20_000,
-                httpsAgent,
+                ...transport,
             });
 
             return ok(response.data);
@@ -527,12 +539,18 @@ export class AxiosService {
         data: RemoveUserCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<RemoveUserCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(RemoveUserCommand.url, opts);
+        const access = await InboundAccess.forUsers(this.db, opts.address, [data.username]);
+        if (access.names.has(data.username)) {
+            return this.sendDeleteUsers({
+                users: access.removalNames(data.username, data.hashData.vlessUuid),
+            }, opts);
+        }
+        const { url, ...transport } = this.resolveAgentAndUrl(RemoveUserCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<RemoveUserCommand.Response>(url, data, {
                 timeout: 20_000,
-                httpsAgent,
+                ...transport,
             });
 
             return ok(response.data);
@@ -551,9 +569,28 @@ export class AxiosService {
         data: AddUsersCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<AddUsersCommand.Response>> {
-        const blocked=await this.quotaBlockedUsers(opts.address);
-        data={...data,users:data.users.filter(user=>!blocked.has(user.userData.userId))};
-        const { url, httpsAgent } = this.resolveAgentAndUrl(AddUsersCommand.url, opts);
+        const ids = data.users.map(u => u.userData.userId);
+        const [blocked, access] = await Promise.all([
+            this.quotaBlockedUsers(opts.address, ids),
+            InboundAccess.forUsers(this.db, opts.address, ids),
+        ]);
+        const users = data.users.filter(user => !blocked.has(user.userData.userId));
+        const cleanup = users.flatMap(({ userData }) =>
+            access.cleanup(userData.userId, userData.hashUuid),
+        );
+        const projected = users.flatMap(user => access.projectBulk(user));
+        if (cleanup.length) {
+            const result = await this.sendAddUsers({ ...data, users: cleanup }, opts);
+            if (!result.isOk || !result.response.response.success || !projected.length) return result;
+        }
+        return this.sendAddUsers({ ...data, users: projected }, opts);
+    }
+
+    private async sendAddUsers(
+        data: AddUsersCommand.Request,
+        opts: INodeConnectionOpts,
+    ): Promise<TResult<AddUsersCommand.Response>> {
+        const { url, ...transport } = this.resolveAgentAndUrl(AddUsersCommand.url, opts);
 
         try {
             const startTime = getTime();
@@ -571,7 +608,7 @@ export class AxiosService {
                     headers: {
                         'Content-Encoding': 'zstd',
                     },
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
@@ -597,7 +634,17 @@ export class AxiosService {
         data: RemoveUsersCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<RemoveUsersCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(RemoveUsersCommand.url, opts);
+        const access = await InboundAccess.forUsers(this.db, opts.address, data.users.map(u => u.userId));
+        return this.sendDeleteUsers({
+            ...data, users: data.users.flatMap(u => access.removalNames(u.userId, u.hashUuid)),
+        }, opts);
+    }
+
+    private async sendDeleteUsers(
+        data: RemoveUsersCommand.Request,
+        opts: INodeConnectionOpts,
+    ): Promise<TResult<RemoveUsersCommand.Response>> {
+        const { url, ...transport } = this.resolveAgentAndUrl(RemoveUsersCommand.url, opts);
 
         try {
             const startTime = getTime();
@@ -615,7 +662,7 @@ export class AxiosService {
                     headers: {
                         'Content-Encoding': 'zstd',
                     },
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
@@ -635,15 +682,17 @@ export class AxiosService {
         data: DropUsersConnectionsCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<DropUsersConnectionsCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(DropUsersConnectionsCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(DropUsersConnectionsCommand.url, opts);
 
         try {
+            const access = await InboundAccess.forUsers(this.db, opts.address, data.userIds);
+            data = { ...data, userIds: [...data.userIds, ...[...access.names.values()].flat()] };
             const response = await this.axiosInstance.post<DropUsersConnectionsCommand.Response>(
                 url,
                 data,
                 {
                     timeout: 10_000,
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
@@ -669,12 +718,12 @@ export class AxiosService {
         data: DropIpsCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<DropIpsCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(DropIpsCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(DropIpsCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<DropIpsCommand.Response>(url, data, {
                 timeout: 10_000,
-                httpsAgent,
+                ...transport,
             });
 
             return ok(response.data);
@@ -699,7 +748,7 @@ export class AxiosService {
         data: SyncCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<SyncCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(SyncCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(SyncCommand.url, opts);
 
         try {
             const startTime = getTime();
@@ -717,7 +766,7 @@ export class AxiosService {
                     headers: {
                         'Content-Encoding': 'zstd',
                     },
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
@@ -736,7 +785,7 @@ export class AxiosService {
     public async collectTorrentBlockerReports(
         opts: INodeConnectionOpts,
     ): Promise<TResult<CollectReportsCommand.Response['response']>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(CollectReportsCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(CollectReportsCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<CollectReportsCommand.Response>(
@@ -744,10 +793,18 @@ export class AxiosService {
                 {},
                 {
                     timeout: 20_000,
-                    httpsAgent,
+                    ...transport,
                 },
             );
 
+            const reports = response.data.response.reports;
+            const aliases = await resolveInboundAliases(this.db, opts, reports.map(r => r.actionReport.userId));
+            response.data.response.reports = reports.flatMap(report => {
+                const id = String(report.actionReport.userId);
+                if (!id.startsWith('-')) return [report];
+                const userId = aliases.get(id);
+                return userId ? [{ ...report, actionReport: { ...report.actionReport, userId } }] : [];
+            });
             return ok(response.data.response);
         } catch (error) {
             if (error instanceof AxiosError) {
@@ -764,12 +821,12 @@ export class AxiosService {
         data: BlockIpsCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<BlockIpsCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(BlockIpsCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(BlockIpsCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<BlockIpsCommand.Response>(url, data, {
                 timeout: 10_000,
-                httpsAgent,
+                ...transport,
             });
 
             return ok(response.data);
@@ -794,12 +851,12 @@ export class AxiosService {
         data: UnblockIpsCommand.Request,
         opts: INodeConnectionOpts,
     ): Promise<TResult<UnblockIpsCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(UnblockIpsCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(UnblockIpsCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<UnblockIpsCommand.Response>(url, data, {
                 timeout: 10_000,
-                httpsAgent,
+                ...transport,
             });
 
             return ok(response.data);
@@ -823,7 +880,7 @@ export class AxiosService {
     public async recreateTables(
         opts: INodeConnectionOpts,
     ): Promise<TResult<RecreateTablesCommand.Response>> {
-        const { url, httpsAgent } = this.resolveAgentAndUrl(RecreateTablesCommand.url, opts);
+        const { url, ...transport } = this.resolveAgentAndUrl(RecreateTablesCommand.url, opts);
 
         try {
             const response = await this.axiosInstance.post<RecreateTablesCommand.Response>(
@@ -831,7 +888,7 @@ export class AxiosService {
                 {},
                 {
                     timeout: 10_000,
-                    httpsAgent,
+                    ...transport,
                 },
             );
 

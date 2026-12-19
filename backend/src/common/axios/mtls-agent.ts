@@ -17,12 +17,21 @@ export class MtlsSocksProxyAgent extends SocksProxyAgent {
         req: Parameters<SocksProxyAgent['connect']>[0],
         opts: SocksConnectOpts,
     ): ReturnType<SocksProxyAgent['connect']> {
-        return super.connect(req, {
-            ...opts,
-            ...this.mtls,
-            checkServerIdentity: () => undefined,
-            minVersion: 'TLSv1.3',
-            rejectUnauthorized: true,
-        } as SocksConnectOpts);
+        try {
+            return await super.connect(req, {
+                ...opts,
+                ...this.mtls,
+                checkServerIdentity: () => undefined,
+                minVersion: 'TLSv1.3',
+                rejectUnauthorized: true,
+            } as SocksConnectOpts);
+        } catch (error) {
+            // SOCKS handshake errors often lack a system code. No HTTP request
+            // can have been sent until the agent returns the connected socket.
+            if (error instanceof Error && error.constructor.name === 'SocksClientError') {
+                Object.assign(error, { code: 'ERR_PROXY_CONNECTION_FAILED' });
+            }
+            throw error;
+        }
     }
 }

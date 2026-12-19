@@ -7,6 +7,7 @@ import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { AxiosService } from '@common/axios/axios.service';
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 import { RawCacheService } from '@common/raw-cache';
 import { formatExecutionTime, getTime } from '@common/utils/get-elapsed-time';
 import { CACHE_KEYS, CACHE_KEYS_TTL, EVENTS } from '@libs/contracts/constants';
@@ -95,12 +96,7 @@ export class StartNodeProcessor extends WorkerHost {
                 }),
             );
 
-            const xrayStatusResponse = await this.axios.getNodeHealth({
-                address: node.address,
-                port: node.port,
-                proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-            });
+            const xrayStatusResponse = await this.axios.getNodeHealth(getNodeConnectionOpts(node));
 
             if (!xrayStatusResponse.isOk) {
                 await this.commandBus.execute(
@@ -165,12 +161,7 @@ export class StartNodeProcessor extends WorkerHost {
                 {
                     plugin,
                 },
-                {
-                    address: node.address,
-                    port: node.port,
-                    proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                },
+                getNodeConnectionOpts(node),
             );
 
             if (!syncNodePluginsResponse.isOk) {
@@ -215,12 +206,7 @@ export class StartNodeProcessor extends WorkerHost {
                         forceRestart: force ?? false,
                     },
                 },
-                {
-                    address: node.address,
-                    port: node.port,
-                    proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                },
+                getNodeConnectionOpts(node),
             );
 
             this.logger.log(`Started node in ${formatExecutionTime(reqStartTime)}`);

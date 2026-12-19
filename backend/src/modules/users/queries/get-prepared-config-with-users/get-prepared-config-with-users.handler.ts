@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { PrismaService } from '@common/database/prisma.service';
+import { InboundAccess } from '@common/axios/inbound-quota';
 import { IQueryHandler, QueryBus, QueryHandler } from '@nestjs/cqrs';
 
 import { HashedSet } from '@remnawave/hashed-set';
@@ -69,9 +70,12 @@ export class GetPreparedConfigWithUsersHandler implements IQueryHandler<
             const usersStream = this.usersRepository.getUsersForConfigStream(activeInbounds);
             const blockedRows=query.nodeUuid?await this.db.$queryRaw<{t_id:bigint}[]>`SELECT u.t_id FROM user_node_quotas q JOIN users u ON u.uuid=q.user_uuid WHERE q.node_uuid=${query.nodeUuid}::uuid AND q.blocked`:[];
             const blocked=new Set(blockedRows.map(r=>r.t_id.toString()));
+            const access = query.nodeUuid
+                ? await InboundAccess.forNode(this.db, query.nodeUuid)
+                : new InboundAccess([]);
 
             for await (const userBatch of usersStream) {
-                config.includeUserBatch(userBatch.filter(user=>!blocked.has(user.tId.toString())), inboundsUserSets);
+                config.includeUserBatch(access.configUsers(userBatch, blocked), inboundsUserSets);
             }
 
             for (const [tag, set] of inboundsUserSets) {
@@ -81,7 +85,7 @@ export class GetPreparedConfigWithUsersHandler implements IQueryHandler<
             return ok({
                 config: config.getConfig(),
                 hashesPayload: {
-                    emptyConfig: configHash,
+                    emptyConfig: access.configHash(configHash),
                     inbounds: Array.from(inboundsUserSets.entries()).map(([tag, set]) => ({
                         usersCount: set.size,
                         hash: set.hash64String,

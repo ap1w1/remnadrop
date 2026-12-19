@@ -6,6 +6,7 @@ import { Logger, Scope } from '@nestjs/common';
 import { QueryBus } from '@nestjs/cqrs';
 
 import { AxiosService } from '@common/axios/axios.service';
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 
 import { NodesEntity } from '@modules/nodes';
 import { FindNodesByCriteriaQuery } from '@modules/nodes/queries/find-nodes-by-criteria';
@@ -83,12 +84,7 @@ export class QueryNodesQueueProcessor extends WorkerHost {
                 try {
                     const ipsListResponse = await this.axios.getIpsList(
                         { userId: job.data.userId },
-                        {
-                            address: node.address,
-                            port: node.port,
-                            proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                        },
+                        getNodeConnectionOpts(node),
                     );
 
                     if (!ipsListResponse.isOk || !ipsListResponse.response.response.ips.length) {
@@ -172,12 +168,7 @@ export class QueryNodesQueueProcessor extends WorkerHost {
                 };
             }
 
-            const result = await this.axios.getUsersIpsList({
-                address: nodeResult.response.address,
-                port: nodeResult.response.port,
-                proxyUrl: nodeResult.response.proxyUrl,
-                                backupProxyUrl: nodeResult.response.backupProxyUrl,
-            });
+            const result = await this.axios.getUsersIpsList(getNodeConnectionOpts(nodeResult.response));
 
             if (!result.isOk) {
                 return {

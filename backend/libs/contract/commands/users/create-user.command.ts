@@ -150,25 +150,40 @@ export namespace CreateUserCommand {
             })
             .optional()
             .describe('Optional. Array of UUIDs representing enabled internal squads.'),
-        nodeQuotaGroups: z.array(z.object({
+        nodeQuotaGroups: z.array(z.union([z.object({
+            templateUuid: z.string().uuid(),
+            limitBytes: z.string().regex(/^\d+$/)
+                .refine(value => BigInt(value) <= BigInt('9223372036854775807'), 'Limit is too large'),
+        }).strict(), z.object({
+            templateUuid: z.never().optional(),
             name: z.string().trim().min(1).max(80),
+            inboundUuid: z.string().uuid().optional()
+                .describe('Only count this inbound on the selected nodes. Omit for a whole-node limit.'),
             nodeUuids: z.array(z.string().uuid()).min(1).max(20)
                 .refine(ids => new Set(ids).size === ids.length, 'Node UUIDs must be unique'),
             limitBytes: z.string().regex(/^\d+$/)
                 .refine(value => BigInt(value) <= BigInt('9223372036854775807'), 'Limit is too large'),
-        })).max(50).superRefine((groups, context) => {
+        })])).max(50).superRefine((groups, context) => {
             const names = new Set<string>()
             const nodes = new Set<string>()
+            const templates = new Set<string>()
             for (const [index, group] of groups.entries()) {
+                if (!('nodeUuids' in group)) {
+                    const template = group.templateUuid.toLowerCase()
+                    if (templates.has(template)) context.addIssue({code:'custom',path:[index,'templateUuid'],message:'Duplicate quota template'})
+                    templates.add(template)
+                    continue
+                }
                 const name = group.name.toLowerCase()
                 if (names.has(name)) context.addIssue({code:'custom',path:[index,'name'],message:'Group names must be unique'})
                 names.add(name)
                 for (const nodeUuid of group.nodeUuids) {
-                    if (nodes.has(nodeUuid)) context.addIssue({code:'custom',path:[index,'nodeUuids'],message:'A node can belong to only one group'})
-                    nodes.add(nodeUuid)
+                    const target = `${nodeUuid}:${group.inboundUuid ?? '*'}`.toLowerCase()
+                    if (nodes.has(target)) context.addIssue({code:'custom',path:[index,'nodeUuids'],message:'Duplicate node and inbound scope'})
+                    nodes.add(target)
                 }
             }
-        }).optional().describe('Optional node traffic limit groups. Each group may contain one or more nodes; limitBytes is a decimal byte string.'),
+        }).optional().describe('Per-user limitBytes for a quota template (templateUuid), or a named set of nodeUuids with optional inboundUuid.'),
         uuid: z.optional(
             z
                 .string()

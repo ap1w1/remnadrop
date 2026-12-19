@@ -160,6 +160,13 @@ export class ConfigProfileRepository {
         };
     }
 
+    public async usedByQuotaTemplate(inboundUuids: string[]): Promise<boolean> {
+        if (!inboundUuids.length) return false;
+        return Boolean(await this.prisma.tx.quotaTemplateTarget.findFirst({
+            where: { inboundUuid: { in: inboundUuids } }, select: { templateUuid: true },
+        }));
+    }
+
     public async deleteManyConfigProfileInboundsByUUIDs(uuids: string[]): Promise<{
         count: number;
     }> {

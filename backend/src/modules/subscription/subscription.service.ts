@@ -516,7 +516,10 @@ export class SubscriptionService {
     ): Promise<SubscriptionRawResponse> {
         const quotaGroups = includeNodeQuotaGroups ? await this.prisma.userNodeQuotaGroup.findMany({
             where: { userUuid: user.uuid },
-            include: { nodes: { include: { node: { select: { name: true, countryCode: true } } } } },
+            include: {
+                nodes: { include: { node: { select: { name: true, countryCode: true } } } },
+                inboundMembers: { include: { node: { select: { name: true, countryCode: true } } } },
+            },
             orderBy: { name: 'asc' },
         }) : null;
         return new SubscriptionRawResponse({
@@ -540,7 +543,7 @@ export class SubscriptionService {
                     usedBytes: group.usedBytes.toString(),
                     limitBytes: group.limitBytes.toString(),
                     blocked: group.blocked,
-                    nodes: group.nodes.map(item => ({
+                    nodes: [...new Map([...group.nodes, ...group.inboundMembers].map(item => [item.nodeUuid, item])).values()].map(item => ({
                         name: item.node.name,
                         countryCode: item.node.countryCode,
                     })),

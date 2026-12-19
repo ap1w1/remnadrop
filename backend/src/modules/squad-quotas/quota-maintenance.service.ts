@@ -42,15 +42,26 @@ export class QuotaMaintenanceService implements OnModuleInit, OnModuleDestroy {
                     SELECT 1 FROM user_node_quota_preferences p WHERE p.user_uuid=q.user_uuid
                 ) ORDER BY q.reset_at LIMIT 100`;
             for (const q of due) await this.quotas.reset(q.user_uuid, q.node_uuid, true);
-            const pending = await this.db.$queryRaw<{ user_uuid: string; revision: bigint }[]>`SELECT user_uuid,revision FROM quota_sync ORDER BY updated_at LIMIT 100`;
+            const pending = await this.db.$queryRaw<{ user_uuid: string; revision: bigint; target_nodes: string[] }[]>`
+                SELECT user_uuid, revision, target_nodes FROM quota_sync
+                ORDER BY priority, updated_at, user_uuid LIMIT 100`;
             for (const row of pending) {
                 try {
                     const user = await this.db.users.findUnique({ where: { uuid: row.user_uuid } });
                     if (!user) continue;
-                    if (user.status === 'ACTIVE' && user.expireAt > new Date()) await this.add.handle(new AddUserToNodeEvent(user.uuid), true);
-                    else await this.remove.handle(new RemoveUserFromNodeEvent(user.tId, user.vlessUuid), true);
+                    const targets = row.target_nodes.length ? row.target_nodes : undefined;
+                    if (user.status === 'ACTIVE' && user.expireAt > new Date()) {
+                        await this.add.handle(new AddUserToNodeEvent(user.uuid), true, targets);
+                    } else {
+                        await this.remove.handle(new RemoveUserFromNodeEvent(user.tId, user.vlessUuid), true, targets);
+                    }
                     await this.db.$executeRaw`DELETE FROM quota_sync WHERE user_uuid=${row.user_uuid}::uuid AND revision=${row.revision}`;
-                } catch (error) { this.logger.warn(`Quota synchronization deferred for ${row.user_uuid}: ${String(error)}`); }
+                } catch (error) {
+                    // Retry at the back of the queue, preserving any newer request.
+                    await this.db.$executeRaw`UPDATE quota_sync SET updated_at=now(), priority=2
+                        WHERE user_uuid=${row.user_uuid}::uuid AND revision=${row.revision}`;
+                    this.logger.warn(`Quota synchronization deferred for ${row.user_uuid}: ${String(error)}`);
+                }
             }
         } catch (error) { this.logger.error(String(error)); }
         finally { this.busy = false; }

@@ -65,17 +65,19 @@ function fixture(options = {}) {
     },
   };
   const dpi = {
-    prepare: async input => { calls.push(['dpi.prepare', input]); return { response: { id: 'dpi-job' } }; },
+    prepare: async input => { calls.push(['dpi.prepare', input]); return { response: { id: 'dpi-job', estimate:{estimated_cost:0.1} } }; },
     start: async (id, cost) => { calls.push(['dpi.start', id, cost]); if (options.dpiFailure) throw new Error('DPI budget exceeded'); },
     cancel: async id => { calls.push(['dpi.cancel', id]); },
   };
   const ips = {
-    list: async id => { calls.push(['ips.list', id]); return { response: [
-      { ip: OLD_IP, is_active: true }, { ip: NEW_IP, is_active: false },
-    ] }; },
-    rotateNext: async (id, source) => {
-      calls.push(['ips.rotateNext', id, source]);
-      return { response: options.rotationResult ?? { success: true, previousIp: OLD_IP, newIp: NEW_IP } };
+    previewRotation: async (id, opts) => {
+      calls.push(['ips.previewRotation', id, opts]);
+      return { previousIp: OLD_IP, spareCount: 1 };
+    },
+    rotateNext: async (id, source, opts) => {
+      calls.push(['ips.rotateNext', id, source, opts]);
+      return { response: options.rotationResult ?? { success: true, previousIp: OLD_IP, newIp: NEW_IP,
+        dnsError: options.syncFailure && opts.updateCloudflare ? 'One linked DNS record failed' : undefined } };
     },
   };
   const cf = {
@@ -89,10 +91,6 @@ function fixture(options = {}) {
     updateRecordIp: async (input, source) => { calls.push(['cf.updateRecordIp', input, source]);
       if (options.dnsFailure) throw new Error('Cloudflare record changed before the update');
       return { response: { ...input, updated: true, noop: false, auditRecorded: true } };
-    },
-    syncAfterRotation: async (...args) => { calls.push(['cf.syncAfterRotation', ...args]);
-      if (options.syncFailure) throw new Error('One linked DNS record failed');
-      return { updated: 1, failed: 0, skipped: 0 };
     },
   };
   const outgoing = [];
@@ -167,7 +165,8 @@ test('preview reads targets and trigger state without reserving, charging, writi
   assert.equal(result.actions.length, 7);
   assert.equal(f.writes.length, 0, 'preview must not update counters, leases, executions, jobs or rule state');
   assert.deepEqual(input, before, 'preview does not rewrite the supplied stored rule');
-  assert.deepEqual(f.calls.map(call => call[0]), ['ips.list', 'cf.getRecordTarget', 'cf.previewRecordChange']);
+  assert.deepEqual(f.calls.map(call => call[0]), ['ips.previewRotation', 'cf.getRecordTarget', 'cf.previewRecordChange']);
+  assert.deepEqual(f.calls[0][2], { updateCloudflare:true, dpiHosts:[HOST] });
   assert.match(result.actions[4].target, /vpn\.example\.com/);
 });
 
@@ -277,6 +276,8 @@ test('changed host membership fails atomically and a DNS sync failure records th
   const dnsSync = fixture({ syncFailure: true });
   await dnsSync.service.execute(rule({ actions: [{ type: 'rotate_ip', updateCloudflare: true }, dns({ ipSource: 'rotated' })] }), EXECUTION);
   assert.match(dnsSync.final().details[0].message, /IP ноды изменён/);
+  assert.equal(dnsSync.final().status, 'partial_failure');
+  assert.deepEqual(dnsSync.final().details[0].rotation, {previousIp: OLD_IP, newIp: NEW_IP});
   assert.deepEqual(dnsSync.final().details.map(detail => detail.status), ['failed', 'skipped']);
 });
 
@@ -305,7 +306,7 @@ test('non-gated DPI never grants permission for IP rotation, even when started',
 
 test('gated DPI persists waiting jobs and returns without executing failover',async()=>{
   const f=fixture();
-  f.dpi.prepare=async input=>{f.calls.push(['dpi.prepare',input]);return {response:{id:'99999999-9999-4999-8999-999999999999',estimate:{estimated_cost:2.25}}}};
+  f.dpi.prepare=async input=>{f.calls.push(['dpi.prepare',input]);return {response:{id:'99999999-9999-4999-8999-999999999999',estimate:{estimated_cost:0.25}}}};
   f.dpi.one=async()=>({response:{pop_ids:[2]}});
   f.dpi.pops=async()=>[{id:2,region:'Moscow',name:'PoP-2'}];
   await f.service.execute(rule({failure_policy:'stop',actions:[

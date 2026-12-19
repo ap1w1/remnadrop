@@ -115,6 +115,11 @@ export class ConfigProfileService {
                 return fail(ERRORS.CONFIG_PROFILE_NOT_FOUND);
             }
 
+            if (await this.configProfileRepository.usedByQuotaTemplate(
+                configProfile.inbounds.map(inbound => inbound.uuid),
+            )) {
+                return fail(ERRORS.QUOTA_TEMPLATE_IN_USE);
+            }
             for (const node of configProfile.nodes) {
                 await this.nodesQueuesService.stopNode({
                     nodeUuid: node.uuid,
@@ -365,6 +370,11 @@ export class ConfigProfileService {
             });
 
             if (inboundsToRemove.length) {
+                if (await this.configProfileRepository.usedByQuotaTemplate(
+                    inboundsToRemove.map(inbound => inbound.uuid),
+                )) {
+                    throw new Error(ERRORS.QUOTA_TEMPLATE_IN_USE.message);
+                }
                 const tagsToRemove = inboundsToRemove.map((inbound) => inbound.tag);
                 this.logger.log(`Removing inbounds: ${tagsToRemove.join(', ')}`);
 

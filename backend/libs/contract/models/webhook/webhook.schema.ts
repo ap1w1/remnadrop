@@ -34,15 +34,24 @@ export const RemnawaveWebhookUserHwidDevicesEvents = z.object({
     }),
 });
 
-export const RemnawaveWebhookNodeEvents = z.object({
+const ipv6Events = [EVENTS.NODE.IPV6_FAILOVER, EVENTS.NODE.IPV6_RESTORED] as const;
+export const RemnawaveWebhookFullNodeEvents = z.object({
     scope: z.literal(EVENTS_SCOPES.NODE),
-    event: z.enum(toZodEnum(EVENTS.NODE)),
+    event: z.enum(toZodEnum(EVENTS.NODE)).exclude(ipv6Events),
     timestamp: z
         .string()
         .datetime()
         .transform((str) => new Date(str)),
     data: NodesSchema,
 });
+
+export const RemnawaveWebhookNodeIpv6Events = RemnawaveWebhookFullNodeEvents.extend({
+    event: z.enum(ipv6Events),
+    data: NodesSchema.pick({ uuid: true, name: true, isUsingBackupIpv6: true }).strict(),
+});
+export const RemnawaveWebhookNodeEvents = RemnawaveWebhookFullNodeEvents.or(
+    RemnawaveWebhookNodeIpv6Events,
+);
 
 export const RemnawaveWebhookServiceEvents = z.object({
     scope: z.literal(EVENTS_SCOPES.SERVICE),
@@ -184,12 +193,12 @@ export const RemnawaveWebhookTorrentBlockerEvents = z.object({
 export const RemnawaveWebhookEventSchema = z.discriminatedUnion('scope', [
     RemnawaveWebhookUserEvents,
     RemnawaveWebhookUserHwidDevicesEvents,
-    RemnawaveWebhookNodeEvents,
+    RemnawaveWebhookFullNodeEvents,
     RemnawaveWebhookServiceEvents,
     RemnawaveWebhookErrorsEvents,
     RemnawaveWebhookCrmEvents,
     RemnawaveWebhookTorrentBlockerEvents,
-]);
+]).or(RemnawaveWebhookNodeIpv6Events);
 
 export type TRemnawaveWebhookEvent = z.infer<typeof RemnawaveWebhookEventSchema>;
 

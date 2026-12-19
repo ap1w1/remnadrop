@@ -2,7 +2,7 @@ import {
     ActionIcon, Alert, Badge, Button, Card, Checkbox, Divider, Drawer, Group, Loader,
     MultiSelect, NumberInput, Select, SimpleGrid, Stack, Stepper, Switch, Text, TextInput, Title,
 } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { TbArrowDown, TbArrowUp, TbCheck, TbPlayerPlay, TbPlus, TbShieldCheck, TbTrash } from 'react-icons/tb'
 import { instance } from '@shared/api/axios'
@@ -60,13 +60,14 @@ function DnsActionFields({ action, accounts, hasRotation, onChange }: {
                 rightSection={zonesLoading ? <Loader size="xs" /> : undefined} data={zones.map(zone => ({ value: zone.id, label: zone.name }))}
                 value={action.zoneId || null} onChange={value => onChange({ ...action, zoneId: value || '', recordId: '', domain: undefined, expectedOldIp: undefined })} />
         </SimpleGrid>
-        <Select label="DNS-запись" description="Выберите конкретную запись A или AAAA" searchable disabled={!action.zoneId || recordsLoading}
+        <Select label="DNS-запись" description={action.ipSource === 'rotated' ? 'Для резервного IPv4 нужна запись A' : 'Выберите конкретную запись A или AAAA'} searchable disabled={!action.zoneId || recordsLoading}
             placeholder={recordsLoading ? 'Загрузка записей…' : 'Выберите запись'} rightSection={recordsLoading ? <Loader size="xs" /> : undefined}
-            data={records.map(record => ({ value: record.id, label: `${record.type} · ${record.name} → ${record.content}` }))}
+            data={records.map(record => ({ value: record.id, label: `${record.type} · ${record.name} → ${record.content}`, disabled: action.ipSource === 'rotated' && record.type !== 'A' }))}
             value={action.recordId || null} onChange={value => onChange({ ...action, recordId: value || '', domain: records.find(record => record.id === value)?.name, expectedOldIp: undefined })} />
         <Select label="Откуда взять новый IP" allowDeselect={false} value={action.ipSource}
             data={[{ value: 'static', label: 'Указать адрес' }, { value: 'rotated', label: 'Из предыдущего действия «Сменить IP ноды»', disabled: !hasRotation }]}
-            onChange={value => onChange({ ...action, ipSource: value as DnsAction['ipSource'], expectedOldIp: undefined })} />
+            onChange={value => onChange({ ...action, ipSource: value as DnsAction['ipSource'], expectedOldIp: undefined,
+                ...(value === 'rotated' && selected?.type === 'AAAA' ? { recordId: '', domain: undefined } : {}) })} />
         {action.ipSource === 'static' ? <>
             <TextInput label="Новый IP" placeholder={selected?.type === 'AAAA' ? 'IPv6-адрес' : 'IPv4-адрес'} value={action.newIp || ''}
                 onChange={event => onChange({ ...action, newIp: event.currentTarget.value.trim() })} />
@@ -155,7 +156,41 @@ function DpiRegionFields({ action, onChange, dpiCostLimit }: {
                 label="Максимум ожидания, минут" value={action.gate!.timeoutMinutes}
                 onChange={value=>onChange({...action,gate:{...action.gate!,timeoutMinutes:Number(value)}})}/>
         </SimpleGrid>}
-        <Text size="xs" c="dimmed">Проверки платные, стоимость рассчитывает DPI Checker по балансу. Неполные или ошибочные результаты дают «Неопределённо» — автоматический failover запрещён.</Text>
+        <Text size="xs" c="dimmed" className={classes.detailMessage}>
+            DPI Checker списывает деньги за каждую проверку. Лимит на весь запуск — {dpiCostLimit ?? 1} USD
+            (DPICHECKER_AUTOMATION_MAX_COST_USD, по умолчанию 1 USD). При неопределённом результате IP не меняется.
+        </Text>
+    </Stack>
+}
+
+type RotationAction = Extract<AutomationAction, { type: 'rotate_ip' }>
+
+function RotationFields({ action, canRoll, onChange }: {
+    action: RotationAction; canRoll: boolean; onChange: (value: RotationAction) => void
+}) {
+    const { rolling } = action
+    return <Stack gap="sm">
+        <Text size="sm">Панель переключит связанные хосты на первый доступный резервный IPv4. Адрес управления нодой останется прежним.</Text>
+        <Text size="xs" c="dimmed">Сначала проверяются новые адреса, затем те, которые дольше всего не использовались.</Text>
+        <Switch label="Обновлять DNS-привязки ноды в Cloudflare"
+            description="Для хоста с доменом включите автообновление зоны в Cloudflare и этот переключатель."
+            checked={!!action.updateCloudflare}
+            onChange={event => onChange({ ...action, updateCloudflare: event.currentTarget.checked })} />
+        {(canRoll || rolling) && <Switch
+            label="Повторять проверку DPI после смены IPv4"
+            description="Если недоступность подтвердится снова, панель попробует следующий резервный адрес."
+            checked={!!rolling}
+            onChange={event => onChange({ ...action, rolling: event.currentTarget.checked ? { maxAttempts: 3, waitMinutes: 5 } : undefined })} />}
+        {rolling && <>
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                <NumberInput label="Максимум смен IPv4 за запуск" min={1} max={10} allowDecimal={false}
+                    value={rolling.maxAttempts} onChange={value => onChange({ ...action, rolling: { ...rolling, maxAttempts: Number(value) } })} />
+                <NumberInput label="Пауза перед проверкой, минут" min={1} max={1440} allowDecimal={false}
+                    value={rolling.waitMinutes} onChange={value => onChange({ ...action, rolling: { ...rolling, waitMinutes: Number(value) } })} />
+            </SimpleGrid>
+            <Text size="xs" c="dimmed">Каждая повторная проверка платная. Если TTL записей DNS больше указанной паузы, панель дождётся обновления DNS.</Text>
+            {!canRoll && <Alert color="orange" role="alert">Для повторных проверок поставьте смену IPv4 последней в ветке «Недоступно» после ожидания результата DPI.</Alert>}
+        </>}
     </Stack>
 }
 
@@ -199,30 +234,67 @@ export function AutomationBuilder({ opened, initial, initialStep = 0, editing, n
     const [step, setStep] = useState(0), [error, setError] = useState('')
     const [checking, setChecking] = useState(false), [saving, setSaving] = useState(false)
     const [preview, setPreview] = useState<AutomationPreview | null>(null)
+    const previewRequest = useRef<AbortController | null>(null)
     const [addType, setAddType] = useState<AutomationAction['type'] | null>(null)
     useEffect(() => {
-        if (opened) { setDraft(structuredClone(initial ?? freshAutomation())); setStep(initialStep); setError(''); setPreview(null); setAddType(null) }
+        if (opened) { setDraft(structuredClone(initial ?? freshAutomation())); setStep(initialStep); setError(''); setPreview(null); setAddType(null); setChecking(false) }
+        return () => previewRequest.current?.abort()
     }, [opened, initial, initialStep])
-    const change = (value: Partial<AutomationInput>) => { setDraft(previous => ({ ...previous, ...value })); setPreview(null); setError('') }
+    const change = (value: Partial<AutomationInput>) => {
+        if (value.actions) {
+            const gate = value.actions.findIndex(action => action.type === 'dpi_check' && action.gate)
+            if (gate >= 0) value.actions = value.actions.map((action, index) =>
+                index > gate && ['rotate_ip', 'cloudflare_dns', 'hide_hosts'].includes(action.type)
+                    ? { ...action, when: 'dpi_unavailable' } : action)
+        }
+        setDraft(previous => ({ ...previous, ...value })); setPreview(null); setError('')
+    }
     const setAction = (index: number, action: AutomationAction) => change({ actions: draft.actions.map((item, position) => position === index ? action : item) })
     const move = (index: number, delta: number) => {
         const actions = [...draft.actions]; [actions[index], actions[index + delta]] = [actions[index + delta], actions[index]]; change({ actions })
     }
-    const requiresNode = ['online_drop', 'online_value', 'node_offline', 'node_recovered'].includes(draft.trigger_type) || draft.actions.some(action => ['rotate_ip', 'hide_hosts', 'show_hosts', 'dpi_check'].includes(action.type))
+    const requiresNode = ['online_drop', 'online_value', 'node_offline', 'ip_unavailable', 'node_recovered'].includes(draft.trigger_type) || draft.actions.some(action => ['rotate_ip', 'hide_hosts', 'show_hosts', 'dpi_check'].includes(action.type))
+    const rolling = draft.actions.some(action => action.type === 'rotate_ip' && action.rolling)
     const selectedNodes=draft.node_uuids?.length?draft.node_uuids:draft.node_uuid?[draft.node_uuid]:[]
-    const nodeHosts = hosts.filter(host => selectedNodes.length>0&&selectedNodes.every(id=>host.node_uuids.includes(id)))
+    const hostsFor = (ids: string[]) => hosts.filter(host => host.node_uuids.some(id => ids.includes(id)))
+    const nodeHosts = hostsFor(selectedNodes)
+    const selectNodes = (ids: string[]) => {
+        const available = new Set(hostsFor(ids).map(host => host.uuid))
+        change({
+            node_uuid: ids[0] ?? null,
+            node_uuids: editing ? undefined : ids,
+            actions: draft.actions.map(action => 'hosts' in action
+                ? { ...action, hosts: action.hosts.filter(id => available.has(id)) }
+                : action)
+        })
+    }
     const check = async () => {
+        const controller = new AbortController()
+        previewRequest.current?.abort()
+        previewRequest.current = controller
         setChecking(true); setError(''); setPreview(null)
-        try { setPreview((await instance.post(`${automationApi}/preview`, draft)).data.response); return true }
-        catch (error) { setError(apiError(error, 'Не удалось проверить сценарий')); return false }
-        finally { setChecking(false) }
+        try {
+            const result = await instance.post(`${automationApi}/preview`, draft, { signal: controller.signal })
+            if (!controller.signal.aborted) setPreview(result.data.response)
+        } catch (error) {
+            if (!controller.signal.aborted) setError(apiError(error, 'Не удалось проверить сценарий'))
+        } finally {
+            if (!controller.signal.aborted) setChecking(false)
+        }
     }
     const next = async () => {
         if (step === 0) {
             if (draft.name.trim().length < 2) { setError('Введите название правила: не меньше 2 символов'); return }
             if (requiresNode && !draft.node_uuid) { setError('Выберите ноду для этого сценария'); return }
             setError(''); setStep(1)
-        } else { setStep(2); await check() }
+        } else {
+            if (requiresNode && !draft.node_uuid) { setError('Выберите ноду на шаге «Условие»'); return }
+            if (selectedNodes.length > 1 && draft.actions.some(action => action.type === 'cloudflare_dns')) {
+                setError('Для изменения отдельной DNS-записи выберите одну ноду на шаге «Условие».')
+                return
+            }
+            setStep(2); await check()
+        }
     }
     const save = async () => {
         setSaving(true); setError('')
@@ -231,22 +303,20 @@ export function AutomationBuilder({ opened, initial, initialStep = 0, editing, n
     return <Drawer opened={opened} onClose={onClose} title={<Text fw={700} size="lg">{editing ? 'Редактировать автоматизацию' : 'Новая автоматизация'}</Text>}
         position="right" size="xl" closeOnClickOutside={!saving} closeOnEscape={!saving} withCloseButton={!saving}>
         <Stack gap="lg">
-            <Stepper active={step} size="sm" allowNextStepsSelect={false} onStepClick={value => { if (value < step) { setStep(value); setPreview(null); setError('') } }}>
+            <Stepper className={classes.stepper} active={step} size="sm" allowNextStepsSelect={false} onStepClick={value => { if (!checking && !saving && value < step) { setStep(value); setPreview(null); setError('') } }}>
                 <Stepper.Step label="Условие" /><Stepper.Step label="Действия" /><Stepper.Step label="Проверка" />
             </Stepper>
-            {error && <Alert color="red" role="alert">{error}</Alert>}
             {step === 0 && <Stack gap="md">
                 <TextInput label="Название" placeholder="Например, резервный IP для Финляндии" maxLength={80} value={draft.name} onChange={event => change({ name: event.currentTarget.value })} required />
                 <Select label="Когда запускать" allowDeselect={false} value={draft.trigger_type} data={Object.entries(triggerLabels).map(([value, label]) => ({ value, label }))}
                     onChange={value => change({ trigger_type: value as AutomationInput['trigger_type'], cooldown_minutes: value === 'interval' ? Math.min(draft.cooldown_minutes, draft.interval_minutes) : draft.cooldown_minutes })} />
                 {editing?<Select label={requiresNode ? 'Нода' : 'Нода (если нужна для действий)'} required={requiresNode} clearable={!requiresNode} searchable
                     placeholder="Выберите ноду" data={nodes.map(node => ({ value: node.uuid, label: nodeOptionLabel(node) }))} value={draft.node_uuid}
-                    onChange={value => change({ node_uuid: value, actions: draft.actions.map(action => 'hosts' in action ? { ...action, hosts: [] } : action) })} />
+                    onChange={value => selectNodes(value ? [value] : [])} />
                     :<MultiSelect label={requiresNode?'Ноды':'Ноды (если нужны для действий)'} required={requiresNode} searchable
                         placeholder="Выберите одну или несколько нод" maxValues={50} data={nodes.map(node=>({value:node.uuid,label:nodeOptionLabel(node)}))}
-                        value={selectedNodes} onChange={values=>change({node_uuid:values[0]??null,node_uuids:values,
-                            actions:draft.actions.map(action=>'hosts' in action?{...action,hosts:[]}:action)})}/>}
-                {!editing&&selectedNodes.length>1&&<Text size="xs" c="dimmed">Для каждой ноды создаётся отдельный запуск и журнал. Хосты должны быть общими для всех выбранных нод.</Text>}
+                        value={selectedNodes} onChange={selectNodes}/>}
+                {selectedNodes.length>1&&<Text size="xs" c="dimmed">Для каждой ноды создаётся отдельное правило со своими хостами и журналом запусков.</Text>}
                 {draft.trigger_type === 'online_value' && <SimpleGrid cols={{ base: 1, sm: 2 }}>
                     <Select label="Сравнение" allowDeselect={false} value={draft.online_operator} data={[{value:'gt',label:'Больше (>)'},{value:'lt',label:'Меньше (<)'},{value:'eq',label:'Равно (=)'}]} onChange={value=>change({online_operator: (value ?? 'lt') as AutomationInput['online_operator']})}/>
                     <NumberInput label="Количество пользователей онлайн" min={0} max={1000000} allowDecimal={false} value={draft.online_value} onChange={value=>change({online_value:Number(value)})}/>
@@ -258,13 +328,19 @@ export function AutomationBuilder({ opened, initial, initialStep = 0, editing, n
                     </SimpleGrid>
                     <Text size="sm" c="dimmed">Сравниваем с исходным онлайном за 5–30 минут до текущего замера. Нужны минимум 3 исходных замера. Подтверждённое отключение ноды тоже запускает это условие.</Text>
                 </>}
-                {['online_drop', 'online_value', 'node_offline'].includes(draft.trigger_type) && <>
+                {draft.trigger_type === 'ip_unavailable' && <Text size="sm" c="dimmed">
+                    Панель проверяет доступность API ноды через активный IPv4 хостов, даже если управление работает через резервный IPv6.
+                </Text>}
+                {['online_drop', 'online_value', 'node_offline', 'ip_unavailable'].includes(draft.trigger_type) && <>
                     <SimpleGrid cols={{ base: 1, sm: 2 }}>
                         <NumberInput label="Условие сохраняется, минут" min={1} max={1440} allowDecimal={false} value={draft.duration_minutes} onChange={value => change({ duration_minutes: Number(value) })} />
                         <NumberInput label="Пауза между запусками, минут" min={1} max={10080} allowDecimal={false} value={draft.cooldown_minutes} onChange={value => change({ cooldown_minutes: Number(value) })} />
                     </SimpleGrid>
-                    <Text size="sm" c="dimmed">Пропуск метрик не считается отключением. Для запуска нужен свежий замер и подтверждение в течение выбранного времени.</Text>
+                    {draft.trigger_type !== 'ip_unavailable' && <Text size="sm" c="dimmed">Пропуск метрик не считается отключением. Для запуска нужен свежий замер и подтверждение в течение выбранного времени.</Text>}
                 </>}
+                {draft.trigger_type === 'node_recovered' && <NumberInput label="Пауза между запусками, минут"
+                    min={1} max={10080} allowDecimal={false} value={draft.cooldown_minutes}
+                    onChange={value => change({ cooldown_minutes: Number(value) })} />}
                 {draft.trigger_type === 'interval' && <>
                     <NumberInput label="Повторять каждые, минут" min={5} max={525600} allowDecimal={false} value={draft.interval_minutes}
                         onChange={value => change({ interval_minutes: Number(value), cooldown_minutes: Math.min(draft.cooldown_minutes, Math.max(1, Number(value))) })} />
@@ -276,7 +352,7 @@ export function AutomationBuilder({ opened, initial, initialStep = 0, editing, n
                 <div><Title order={4}>Что выполнить</Title><Text size="sm" c="dimmed" mt={4}>Действия выполняются сверху вниз. После DPI можно задать отдельные ветки: недоступно, доступно или неопределённо. Без подтверждения недоступности IP/DNS не меняются.</Text></div>
                 {draft.actions.map((action, index) => <Card key={index} withBorder radius="md" p="md">
                     <Stack gap="md">
-                        <Group justify="space-between" gap="xs" wrap="nowrap">
+                        <Group justify="space-between" gap="xs">
                             <Group gap="sm" wrap="nowrap"><span className={classes.stepIndex}>{index + 1}</span><Text fw={600} size="sm">{actionLabels[action.type]}</Text></Group>
                             <Group gap={2} wrap="nowrap">
                                 <ActionIcon size={44} variant="subtle" aria-label={`Поднять действие ${index + 1}`} disabled={index === 0} onClick={() => move(index, -1)}><TbArrowUp size={17} /></ActionIcon>
@@ -284,11 +360,18 @@ export function AutomationBuilder({ opened, initial, initialStep = 0, editing, n
                                 <ActionIcon size={44} variant="subtle" color="red" aria-label={`Удалить действие ${index + 1}`} onClick={() => change({ actions: draft.actions.filter((_, position) => position !== index) })}><TbTrash size={17} /></ActionIcon>
                             </Group>
                         </Group>
+                        {action.when && action.when !== 'always' && !draft.actions.slice(0, index).some(item => item.type === 'dpi_check' && item.gate) && (
+                            <Alert color="orange" role="alert">
+                                Для этой ветки требуется предшествующая проверка DPI с ожиданием результата.
+                                {!(action.type === 'rotate_ip' && action.rolling) && <Button variant="subtle" size="compact-sm"
+                                    onClick={() => setAction(index, { ...action, when: undefined })}>Убрать условие ветки</Button>}
+                            </Alert>
+                        )}
                         {draft.actions.slice(0,index).some(previous=>previous.type==='dpi_check'&&previous.gate) && action.type!=='dpi_check' && <Select
                             label="Выполнить действие, когда" allowDeselect={false}
                             value={action.when??'always'}
                             data={[
-                                {value:'dpi_unavailable',label:'Недоступно в заданном числе регионов'},
+                                {value:'dpi_unavailable',label:'Достигнут порог недоступности'},
                                 {value:'dpi_available',label:'Условие недоступности НЕ подтвердилось',disabled:['rotate_ip','cloudflare_dns','hide_hosts'].includes(action.type)},
                                 {value:'dpi_unknown',label:'Неопределённо или ошибка (без смены IP)',disabled:['rotate_ip','cloudflare_dns','hide_hosts'].includes(action.type)},
                                 {value:'always',label:'При любом результате (только безопасные действия)',disabled:['rotate_ip','cloudflare_dns','hide_hosts'].includes(action.type)},
@@ -298,38 +381,46 @@ export function AutomationBuilder({ opened, initial, initialStep = 0, editing, n
                         {action.type === 'cloudflare_dns' && <DnsActionFields action={action} accounts={accounts} hasRotation={draft.actions.slice(0, index).some(item => item.type === 'rotate_ip')} onChange={value => setAction(index, value)} />}
                         {'hosts' in action && <>
                             <MultiSelect label="Хосты" placeholder={draft.node_uuid ? 'Выберите хосты' : 'Сначала выберите ноду на шаге «Условие»'} disabled={!draft.node_uuid}
-                                searchable maxValues={20} value={action.hosts} onChange={value => setAction(index, { ...action, hosts: value })}
-                                data={nodeHosts.map(host => ({ value: host.uuid, label: `${host.remark}${host.node_uuids.length > 1 ? ' · общий хост' : ''}`, disabled: action.type !== 'dpi_check' && host.node_uuids.length > 1 }))} />
+                                searchable maxValues={20 * selectedNodes.length} value={action.hosts} onChange={value => setAction(index, { ...action, hosts: value })}
+                                description={selectedNodes.length > 1 ? 'Выберите от 1 до 20 хостов для каждой ноды.' : undefined}
+                                data={nodeHosts.map(host => {
+                                    const owners = selectedNodes.length > 1
+                                        ? nodes.filter(node => selectedNodes.includes(node.uuid) && host.node_uuids.includes(node.uuid)).map(node => node.name).join(', ')
+                                        : ''
+                                    return { value: host.uuid, label: [host.remark, owners, host.node_uuids.length > 1 ? 'общий хост' : ''].filter(Boolean).join(' · '),
+                                        disabled: action.type !== 'dpi_check' && host.node_uuids.length > 1 }
+                                })} />
                             {action.type !== 'dpi_check' && <Text size="xs" c="dimmed">Общие хосты нескольких нод исключены, чтобы не менять доступность других нод.</Text>}
                         </>}
                         {action.type === 'dpi_check' && <DpiRegionFields action={action} dpiCostLimit={dpiCostLimit} onChange={value => setAction(index, value)} />}
                         {action.type === 'rotate_ip' && <>
-                            <Text size="sm">Будет выбран доступный запасной IP из пула ноды. Связанные хосты переключатся на него.</Text>
                             {!draft.node_uuid && <Alert color="orange">Выберите ноду на шаге «Условие».</Alert>}
-                            <Switch label="Обновлять DNS-привязки ноды в Cloudflare" description="Используются привязки из настроек Cloudflare. Для отдельного домена добавьте следом действие «Изменить IP домена»." checked={!!action.updateCloudflare} onChange={event => setAction(index, { ...action, updateCloudflare: event.currentTarget.checked })} />
-                            <Text size="xs" c="dimmed">Для выбранного домена добавьте следующее действие «Изменить IP домена» и выберите источник «Из предыдущего действия».</Text>
+                            <RotationFields action={action} onChange={value => setAction(index, value)}
+                                canRoll={index === draft.actions.length - 1 && action.when === 'dpi_unavailable' && draft.actions.slice(0, index).some(item => item.type === 'dpi_check' && item.gate)} />
                         </>}
                         {action.type === 'webhook' && <TextInput label="HTTPS-адрес" type="url" placeholder="https://example.com/webhook" value={action.url} onChange={event => setAction(index, { ...action, url: event.currentTarget.value.trim() })} />}
                     </Stack>
                 </Card>)}
                 {!draft.actions.length && <Card withBorder radius="md" p="xl"><Text ta="center" c="dimmed">Добавьте первое действие сценария</Text></Card>}
-                <Group align="flex-end" grow>
+                {rolling ? <Text size="xs" c="dimmed">Смена IPv4 с повторной проверкой должна завершать сценарий. Чтобы добавить действие после неё, отключите повторные проверки.</Text> : <Group align="flex-end" grow>
                     <Select label="Добавить действие" placeholder="Выберите действие" value={addType} onChange={value => setAddType(value as AutomationAction['type'] | null)}
                         data={Object.entries(actionLabels).map(([value, label]) => ({ value, label, disabled: value === 'rotate_ip' && draft.actions.some(action => action.type === 'rotate_ip') }))} />
                     <Button h={44} variant="light" leftSection={<TbPlus size={17} />} disabled={!addType || draft.actions.length >= 8} onClick={() => { if (addType) { const next=emptyAction(addType); if (draft.actions.some(a=>a.type==='dpi_check'&&a.gate)) next.when=['rotate_ip','cloudflare_dns','hide_hosts'].includes(addType)?'dpi_unavailable':'dpi_available'; change({actions:[...draft.actions,next]});setAddType(null) } }}>Добавить</Button>
-                </Group>
+                </Group>}
             </Stack>}
             {step === 2 && <Stack gap="md">
-                <div><Title order={4}>{draft.name}</Title><Text size="sm" c="dimmed" mt={4}>{triggerSummary(draft)}{draft.node_uuid ? ` · ${nodes.find(node => node.uuid === draft.node_uuid)?.name || 'выбранная нода'}` : ''}</Text></div>
-                <Select label="Если действие завершилось ошибкой" allowDeselect={false} value={draft.failure_policy}
+                <div><Title order={4}>{draft.name}</Title><Text size="sm" c="dimmed" mt={4}>{triggerSummary(draft)}{selectedNodes.length > 0 && ` · ${selectedNodes.map(id => nodes.find(node => node.uuid === id)?.name || id).join(', ')}`}</Text></div>
+                <Select label="Если действие завершилось ошибкой" disabled={saving || checking} allowDeselect={false} value={draft.failure_policy}
                     data={[{ value: 'stop', label: 'Остановить следующие действия' }, { value: 'continue', label: 'Продолжить остальные действия' }]}
                     onChange={value => { setDraft(previous => ({ ...previous, failure_policy: value as AutomationInput['failure_policy'] })); setPreview(previous => previous ? { ...previous, failurePolicy: value || 'stop' } : null) }} />
                 {draft.trigger_type !== 'manual' && <Switch label="Включить автоматические запуски" description="Выключенное правило сохраняется на паузе и доступно для ручного запуска"
-                    checked={draft.enabled} onChange={event => { const enabled = event.currentTarget.checked; setDraft(previous => ({ ...previous, enabled })) }} />}
+                    checked={draft.enabled} disabled={saving || checking} onChange={event => { const enabled = event.currentTarget.checked; setDraft(previous => ({ ...previous, enabled })) }} />}
                 <Divider />
-                {checking ? <Group justify="center" py="lg"><Loader size="sm" /><Text size="sm">Проверяем условия и выбранные объекты…</Text></Group> : preview ? <AutomationPreviewView preview={preview} /> : <Button variant="light" leftSection={<TbShieldCheck size={18} />} onClick={() => void check()}>Повторить проверку</Button>}
+                {checking ? <Group justify="center" py="lg"><Loader size="sm" /><Text size="sm">Проверяем условия и выбранные объекты…</Text></Group> : preview && <AutomationPreviewView preview={preview} />}
+                {!checking && !preview?.valid && <Button variant="light" leftSection={<TbShieldCheck size={18} />} onClick={() => void check()}>Повторить проверку</Button>}
             </Stack>}
             <Group className={classes.stickyFooter} justify="space-between">
+                {error && <Alert w="100%" className={classes.detailMessage} color="red" role="alert">{error}</Alert>}
                 <Button variant="default" h={44} disabled={saving || checking} onClick={() => { if (step) { setStep(step - 1); setError(''); setPreview(null) } else onClose() }}>{step ? 'Назад' : 'Отмена'}</Button>
                 {step < 2 ? <Button h={44} rightSection={<TbPlayerPlay size={17} />} loading={checking} disabled={step === 1 && !draft.actions.length} onClick={() => void next()}>{step === 0 ? 'К действиям' : 'Проверить сценарий'}</Button>
                     : <Button h={44} leftSection={<TbCheck size={18} />} loading={saving} disabled={checking || !preview?.valid} onClick={() => void save()}>{editing ? 'Сохранить изменения' : 'Создать правило'}</Button>}

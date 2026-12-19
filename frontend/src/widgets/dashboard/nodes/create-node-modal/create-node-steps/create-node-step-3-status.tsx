@@ -11,6 +11,8 @@ import { LottieStopShared } from '@shared/ui/lotties/stop'
 import { MODALS, useModalsStoreOpenWithData } from '@entities/dashboard/modal-store'
 import { useNodesStoreActions } from '@entities/dashboard/nodes'
 
+import { NodeManagementBadge } from '../../node-management-badge'
+
 interface IProps {
     nodeUuid?: string
     onClose: () => void
@@ -108,6 +110,7 @@ export const CreateNodeStep3Status = ({ nodeUuid, onClose }: IProps) => {
                                 <Badge color="teal" size="lg" variant="light">
                                     {t('create-node-modal.widget.connection-successful')}
                                 </Badge>
+                                {node && <NodeManagementBadge node={node} />}
                                 <Text c="dimmed" fw={600} size="sm" ta="center">
                                     {t('create-node-step-3-status.xray-core-is-up-and-running')}
                                 </Text>

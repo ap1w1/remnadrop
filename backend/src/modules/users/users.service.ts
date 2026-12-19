@@ -66,7 +66,16 @@ export class UsersService {
     public async createUser(dto: CreateUserRequestDto): Promise<TResult<UserEntity>> {
         try {
             if (dto.nodeQuotaGroups?.length) {
-                await this.squadQuotas.validateNodeUuids(dto.nodeQuotaGroups.flatMap(group => group.nodeUuids));
+                if (dto.nodeQuotaGroups.some(group => group.templateUuid)) {
+                    await this.squadQuotas.validateTemplateGroups(dto.nodeQuotaGroups);
+                }
+                const nodeIds = dto.nodeQuotaGroups.flatMap(group => 'nodeUuids' in group ? group.nodeUuids : []);
+                if (nodeIds.length) await this.squadQuotas.validateNodeUuids(nodeIds);
+                for (const group of dto.nodeQuotaGroups) {
+                    if ('inboundUuid' in group && group.inboundUuid) {
+                        await this.squadQuotas.validateInboundNodes(group.inboundUuid, group.nodeUuids);
+                    }
+                }
             }
             const userEntity = new BaseUserEntity({
                 username: dto.username,
@@ -100,7 +109,14 @@ export class UsersService {
             if (dto.nodeQuotaGroups?.length) {
                 try {
                     for (const group of dto.nodeQuotaGroups) {
-                        await this.squadQuotas.configureGroup(user.uuid, null, group.name, group.nodeUuids, group.limitBytes);
+                        if (!('nodeUuids' in group)) {
+                            await this.squadQuotas.assignTemplate(user.uuid, group.templateUuid, group.limitBytes);
+                            continue;
+                        }
+                        await this.squadQuotas.configureGroup(
+                            user.uuid, null, group.name, group.nodeUuids, group.limitBytes,
+                            undefined, undefined, group.inboundUuid,
+                        );
                     }
                 } catch (error) {
                     await this.userRepository.deleteByUUID(user.uuid);

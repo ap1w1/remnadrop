@@ -7,6 +7,7 @@ import { Logger, Scope } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 
 import { AxiosService } from '@common/axios/axios.service';
+import { getNodeConnectionOpts } from '@common/helpers/node-connection';
 import { RawCacheService } from '@common/raw-cache';
 import { CACHE_KEYS, CACHE_KEYS_TTL } from '@libs/contracts/constants';
 
@@ -169,12 +170,7 @@ export class StartAllNodesByProfileQueueProcessor extends WorkerHost {
                 }
 
                 let pluginsSupported = true;
-                const xrayStatusResponse = await this.axios.getNodeHealth({
-                    address: node.address,
-                    port: node.port,
-                    proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                });
+                const xrayStatusResponse = await this.axios.getNodeHealth(getNodeConnectionOpts(node));
 
                 if (!xrayStatusResponse.isOk) {
                     await this.commandBus.execute(
@@ -247,12 +243,7 @@ export class StartAllNodesByProfileQueueProcessor extends WorkerHost {
                         {
                             plugin,
                         },
-                        {
-                            address: node.address,
-                            port: node.port,
-                            proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                        },
+                        getNodeConnectionOpts(node),
                     );
 
                     if (!syncNodePluginsResponse.isOk) {
@@ -295,12 +286,7 @@ export class StartAllNodesByProfileQueueProcessor extends WorkerHost {
                             forceRestart: payload.force ?? false,
                         },
                     },
-                    {
-                        address: node.address,
-                        port: node.port,
-                        proxyUrl: node.proxyUrl,
-                                backupProxyUrl: node.backupProxyUrl,
-                    },
+                    getNodeConnectionOpts(node),
                 );
 
                 switch (startXrayResponse.isOk) {

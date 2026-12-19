@@ -2,6 +2,7 @@ import { LimiterPage, LimiterSettingsPage } from '@pages/dashboard/node-operatio
 import { CloudflareDnsPage, CloudflareDnsSettingsPage } from '@pages/dashboard/node-operations/cloudflare-dns.page'
 import { BackupsPage } from '@pages/dashboard/backups/backups.page'
 import { NodeTopologyPage } from '@pages/dashboard/node-topology/node-topology.page'
+import { QuotasPage } from '@pages/dashboard/quotas/quotas.page'
 import { DocumentationPage } from '@pages/dashboard/documentation/documentation.page'
 import { DpiCheckerPage } from '@pages/dashboard/node-operations/dpi-checker.page'
 import { AutomationsPage } from '@pages/dashboard/node-operations/automations.page'
@@ -87,6 +88,7 @@ const router = createBrowserRouter(
                             element={<UsersPageConnector />}
                             path={ROUTES.DASHBOARD.MANAGEMENT.USERS}
                         />
+                        <Route element={<QuotasPage />} path={ROUTES.DASHBOARD.MANAGEMENT.QUOTAS} />
                         <Route
                             element={<HostsPageConnector />}
                             path={ROUTES.DASHBOARD.MANAGEMENT.HOSTS}

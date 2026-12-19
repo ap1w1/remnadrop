@@ -22,7 +22,7 @@ const admin = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
 const node = '33333333-3333-4333-8333-333333333333';
 const execution = '44444444-4444-4444-8444-444444444444';
-let pg, db, events, ssl, sslWebhooks;
+let pg, db, events, ssl, sslWebhooks, upgradedPreferences;
 const sql = (strings, values) => strings.reduce((text, part, i) => text + part + (i < values.length ? `$${i + 1}` : ''), '');
 function adapter(connection) {
     return {
@@ -38,7 +38,7 @@ const certInput = () => ({ name: 'Edge TLS', domain: '*.example.com', nodeUuids:
 before(async () => {
     pg = new PGlite();
     await pg.exec(`CREATE TABLE admin(uuid uuid PRIMARY KEY);
-        CREATE TABLE nodes(uuid uuid PRIMARY KEY,name text,address text,country_code text DEFAULT 'XX',is_connected boolean DEFAULT true,is_disabled boolean DEFAULT false);
+        CREATE TABLE nodes(uuid uuid PRIMARY KEY,name text,address text DEFAULT 'node.example.com',port integer,country_code text DEFAULT 'XX',is_connected boolean DEFAULT true,is_disabled boolean DEFAULT false);
         CREATE TABLE users(uuid uuid PRIMARY KEY);
         CREATE TABLE infra_providers(name text PRIMARY KEY,favicon_link text,login_url text);
         CREATE TABLE user_node_quota_preferences(user_uuid uuid PRIMARY KEY,period_days integer,reset_at timestamptz,threshold_percent integer,updated_at timestamptz DEFAULT now());
@@ -46,8 +46,16 @@ before(async () => {
         CREATE TABLE user_node_quota_groups(user_uuid uuid,threshold_percent integer,threshold_sent boolean DEFAULT false,reset_at timestamptz,updated_at timestamptz DEFAULT now());
         CREATE TABLE node_metric_alert_events(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),node_uuid uuid,metric text,active boolean,value float8,threshold float8);
         CREATE TABLE node_automation_executions(id uuid PRIMARY KEY,rule_name text,node_uuid uuid,source text,status text DEFAULT 'running');`);
-    await pg.exec(fs.readFileSync(path.join(__dirname, '../prisma/migrations/20261123120000_panel_events_ssl/migration.sql'), 'utf8'));
-    await pg.exec(fs.readFileSync(path.join(__dirname, '../prisma/migrations/20261124000000_event_login_remove_push/migration.sql'), 'utf8'));
+    const migrate = name => pg.exec(fs.readFileSync(path.join(__dirname, '../prisma/migrations', name, 'migration.sql'), 'utf8'));
+    await migrate('20261123120000_panel_events_ssl');
+    await migrate('20261124000000_event_login_remove_push');
+    await migrate('20261125010000_panel_notification_node_exclusions');
+    await migrate('20261219000000_node_ipv6_failover');
+    await pg.query('INSERT INTO admin VALUES ($1), ($2)', [admin, other]);
+    await pg.query(`INSERT INTO panel_event_preferences(admin_uuid,event_types,excluded_node_uuids)
+        VALUES ($1, DEFAULT, ARRAY[$3]::uuid[]), ($2, ARRAY['node.online'], '{}')`, [admin, other, node]);
+    await migrate('20261219010000_node_ipv6_events');
+    upgradedPreferences = (await pg.query('SELECT * FROM panel_event_preferences ORDER BY admin_uuid')).rows;
     await pg.exec(`ALTER TABLE node_quota_global_settings ADD COLUMN threshold_percents integer[] NOT NULL DEFAULT ARRAY[80];
         ALTER TABLE user_node_quota_preferences ADD COLUMN threshold_percents integer[] NOT NULL DEFAULT ARRAY[80];
         ALTER TABLE user_node_quotas ADD COLUMN sent_threshold_percents integer[] NOT NULL DEFAULT '{}';
@@ -80,6 +88,76 @@ test('node transitions are captured once and disabled nodes stay quiet', async (
     await pg.query('UPDATE nodes SET is_connected=true WHERE uuid=$1', [node]);
     await pg.query('UPDATE nodes SET is_disabled=true,is_connected=false WHERE uuid=$1', [node]);
     assert.deepEqual((await events.list(admin, {})).response.items.map(e => e.type), ['node.online', 'node.offline']);
+});
+test('IPv6 migration extends all-event subscriptions and preserves custom preferences', async () => {
+    const [all, custom] = upgradedPreferences;
+    assert.deepEqual(all.event_types.sort(), (await events.preferences(admin)).response.eventTypes.sort());
+    assert.deepEqual(all.excluded_node_uuids, [node]);
+    assert.deepEqual(custom.event_types, ['node.online']);
+    assert.equal(all.browser_enabled, false);
+});
+test('IPv6 management switches are filtered by type, linked to the node and recorded once', async () => {
+    await pg.query("UPDATE nodes SET backup_ipv6='2001:db8::1' WHERE uuid=$1", [node]);
+    for (const active of [true, true, false, false]) {
+        await pg.query('UPDATE nodes SET is_using_backup_ipv6=$2 WHERE uuid=$1', [node, active]);
+    }
+    assert.equal(await eventCount(), 2);
+    for (const [type, severity, active] of [['node.ipv6_failover', 'warning', true], ['node.ipv6_restored', 'success', false]]) {
+        const { items } = (await events.list(admin, { type })).response;
+        assert.equal(items.length, 1);
+        assert.equal(items[0].nodeUuid, node);
+        assert.equal(items[0].message, 'Frankfurt');
+        assert.equal(items[0].severity, severity);
+        assert.deepEqual(items[0].data, { isUsingBackupIpv6: active });
+        assert.ok((await events.preferences(admin)).response.eventTypes.includes(type));
+    }
+    const prefs = { browserEnabled: true, eventTypes: ['node.ipv6_failover'], excludedNodeUuids: [node] };
+    assert.deepEqual((await events.savePreferences(admin, prefs)).response, { adminUuid: admin, ...prefs });
+});
+test('resetting the IPv6 flag while editing node settings is not a recovery', async () => {
+    for (const reset of ["address='new.example.com'", 'port=8080', "backup_ipv6='2001:db8::2'", 'backup_ipv6=NULL', 'ipv6_failover_enabled=false', 'is_disabled=true']) {
+        await pg.query("INSERT INTO nodes(uuid,name,backup_ipv6,is_using_backup_ipv6) VALUES($1,'Edge','2001:db8::1',true)", [other]);
+        await pg.query(`UPDATE nodes SET is_using_backup_ipv6=false,${reset} WHERE uuid=$1`, [other]);
+        await pg.query('DELETE FROM nodes WHERE uuid=$1', [other]);
+    }
+    assert.equal(await eventCount(), 0);
+});
+test('IPv6 Telegram and webhook events use the standard channels without node credentials', async () => {
+    const { EventEmitter2 } = require('@nestjs/event-emitter');
+    const { NodeIpv6Event } = require('../dist/src/integration-modules/notifications/interfaces');
+    const { NodesEvents } = require('../dist/src/integration-modules/notifications/telegram-bot/events/nodes/nodes.events');
+    const { WebhookEvents } = require('../dist/src/integration-modules/notifications/webhook-module/events/webhook.events');
+    const { RemnawaveWebhookEventSchema } = require('../dist/libs/contract/models/webhook/webhook.schema');
+    const bus = new EventEmitter2();
+    const messages = [], hooks = [];
+    const config = {
+        get: key => ({ TELEGRAM_NOTIFY_NODES: '123:42', WEBHOOK_URL: 'https://hooks.example.com' })[key],
+        getOrThrow: () => 'sub.example.com',
+    };
+    const settings = { isEnabled: () => true };
+    new NodesEvents(bus, settings, { addJobToSendTelegramMessage: async job => messages.push(job) }, config).onApplicationBootstrap();
+    const webhooks = new WebhookEvents({ sendWebhooks: async job => hooks.push(JSON.parse(job.payload)) }, config, settings, {});
+    const input = { uuid: node, name: 'Edge <1> & 2', proxyUrl: 'socks://user:secret@example.com' };
+    for (const [active, type, title] of [[true, 'node.ipv6_failover', 'резервный IPv6'], [false, 'node.ipv6_restored', 'основной адрес']]) {
+        const event = new NodeIpv6Event(input, active);
+        assert.equal(event.eventName, type);
+        await bus.emitAsync(type, event);
+        await webhooks.onCatchAllNodeEvents(event);
+        assert.equal(messages.length, 1);
+        const { message, chatId, threadId } = messages.pop();
+        assert.equal(chatId, '123');
+        assert.equal(threadId, '42');
+        assert.ok(message.includes(title));
+        assert.ok(message.includes('Edge &lt;1&gt; &amp; 2'));
+        assert.ok(!message.includes('secret'));
+        assert.equal(hooks.length, 1);
+        const hook = hooks.pop();
+        assert.equal(hook.scope, 'node');
+        assert.equal(hook.event, type);
+        assert.deepEqual(hook.data, { uuid: node, name: input.name, isUsingBackupIpv6: active });
+        RemnawaveWebhookEventSchema.parse(hook);
+        assert.equal(RemnawaveWebhookEventSchema.safeParse({ ...hook, data: { ...hook.data, proxyUrl: input.proxyUrl } }).success, false);
+    }
 });
 test('CPU, RAM and automation triggers persist with the source transaction', async () => {
     await pg.query("INSERT INTO node_metric_alert_events(node_uuid,metric,active,value,threshold) VALUES($1,'cpu',true,96,90),($1,'memory',false,50,90)", [node]);

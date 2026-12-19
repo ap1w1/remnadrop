@@ -3,7 +3,8 @@ import { createZodDto } from 'nestjs-zod';
 import {
     RemnawaveWebhookCrmEvents,
     RemnawaveWebhookErrorsEvents,
-    RemnawaveWebhookNodeEvents,
+    RemnawaveWebhookFullNodeEvents,
+    RemnawaveWebhookNodeIpv6Events,
     RemnawaveWebhookServiceEvents,
     RemnawaveWebhookUserEvents,
     RemnawaveWebhookUserHwidDevicesEvents,
@@ -14,7 +15,8 @@ export class RemnawaveWebhookUserEventsDto extends createZodDto(RemnawaveWebhook
 export class RemnawaveWebhookUserHwidDevicesEventsDto extends createZodDto(
     RemnawaveWebhookUserHwidDevicesEvents,
 ) {}
-export class RemnawaveWebhookNodeEventsDto extends createZodDto(RemnawaveWebhookNodeEvents) {}
+export class RemnawaveWebhookNodeEventsDto extends createZodDto(RemnawaveWebhookFullNodeEvents) {}
+export class RemnawaveWebhookNodeIpv6EventsDto extends createZodDto(RemnawaveWebhookNodeIpv6Events) {}
 export class RemnawaveWebhookServiceEventsDto extends createZodDto(RemnawaveWebhookServiceEvents) {}
 export class RemnawaveWebhookErrorsEventsDto extends createZodDto(RemnawaveWebhookErrorsEvents) {}
 export class RemnawaveWebhookCrmEventsDto extends createZodDto(RemnawaveWebhookCrmEvents) {}

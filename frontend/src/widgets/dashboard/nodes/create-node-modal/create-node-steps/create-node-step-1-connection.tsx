@@ -31,6 +31,7 @@ import {
 import { useGetNodePlugins, useGetNodesTags } from '@shared/api/hooks'
 import { CopyableFieldShared } from '@shared/ui/copyable-field/copyable-field'
 import { COUNTRIES } from '@shared/ui/forms/nodes/base-node-form/constants'
+import { NodeIpv6Fields } from '@shared/ui/forms/nodes/base-node-form/node-ipv6-fields'
 import { SelectInfraProviderShared } from '@shared/ui/infra-billing/select-infra-provider/select-infra-provider.shared'
 import { TagInputPill } from '@shared/ui/tag-input-pill'
 
@@ -56,12 +57,14 @@ export const CreateNodeStep1Connection = ({ form, onNext, pubKey, port }: IProps
         const nameErrors = form.validateField('name')
         const countryCodeErrors = form.validateField('countryCode')
         const addressErrors = form.validateField('address')
+        const backupIpv6Errors = form.validateField('backupIpv6')
         const portErrors = form.validateField('port')
 
         if (
             nameErrors.hasError ||
             countryCodeErrors.hasError ||
             addressErrors.hasError ||
+            backupIpv6Errors.hasError ||
             portErrors.hasError
         ) {
             return
@@ -166,6 +169,8 @@ export const CreateNodeStep1Connection = ({ form, onNext, pubKey, port }: IProps
                             w="25%"
                         />
                     </Group>
+
+                    <NodeIpv6Fields form={form} />
 
                     <Popover
                         closeOnClickOutside={false}

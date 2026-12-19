@@ -1,123 +1,139 @@
-## Общая политика подписки (новый режим)
+# Квоты нод и инбаундов
 
-Все ограничения относятся к **user UUID**, а не к скваду. Один пользователь может
-быть сразу в нескольких сквадах — ноды при этом учитываются единожды.
+[Интеграция с Telegram-ботом](QUOTAS_BOT.md) включает примеры запросов, продление, докупку, проверку вебхуков и клиент для Python.
 
-Квоты нод и групп учитывают **фактические байты загрузки и отдачи**. Множитель
-потребления ноды влияет только на общий счётчик подписки: например, при множителе
-`0` общий лимит не расходуется, но квота группы списывает весь переданный трафик.
-Порог `USER_USAGE_IGNORE_BELOW_BYTES` также не отбрасывает трафик из квоты группы.
-Повторная обработка одного задания не начисляет расход второй раз.
+В разделе **Пользователи → Квоты** администратор создаёт шаблоны, переносит старые лимиты и проверяет расход пользователей. Шаблон задаёт, какой трафик суммировать. Размер пакета, расход, блокировка и дата сброса принадлежат конкретному пользователю.
 
-Новая группа начинает учёт с нуля. Изменение её названия или лимита сохраняет
-расход существующих участников; добавленная нода начинает отсчёт с нуля.
-После обновления старые заниженные значения автоматически не пересчитываются:
-история трафика не содержит точной границы создания и ручных сбросов группы.
+## Настройка в панели
 
-- **Общее для подписки:** период сброса и процент предупреждения.
-- **Отдельно для каждой ноды:** лимит байт, потребление и состояние блокировки.
-- После достижения лимита ограничивается **только эта нода**. Смена сквада не должна
-  обходить ограничение; синхронизация доступа с Remnawave Node асинхронна.
-- При наступлении общего срока **все ноды пользователя** сбрасываются в одной
-  транзакции. Нулевой лимит остаётся запрещённым после сброса.
-- Существующие записи без общей политики остаются в `legacy`-режиме, без
-  неявного изменения их дат и счётчиков. Сохранение общей политики включает новый
-  режим, сохраняя израсходованный трафик.
+1. Откройте **Квоты → Шаблоны → Создать шаблон**. Укажите название и выберите до 100 активных пар «нода + инбаунд». Можно выбрать один инбаунд на нескольких нодах или разные инбаунды на каждой ноде.
+2. При создании пользователя или в его карточке откройте **Группы лимитов нод → + Группа**, выберите шаблон и укажите объём. Можно также задать индивидуальную группу из 1–20 нод для одного инбаунда или для всех инбаундов.
+3. Откройте **Квоты → Квоты пользователей**. На каждое назначение выводится строка с лимитом, расходом, остатком, датой сброса и статусом квоты. Нажмите имя, чтобы открыть карточку пользователя. Доступны поиск по имени, UUID пользователя, Telegram ID и названию группы, фильтры по типу квоты, шаблону, ноде, инбаунду и статусу. При одновременном выборе ноды и инбаунда должна совпасть именно эта пара.
 
-### API (существующие права ADMIN или users:*)
+Например, шаблон «LTE» включает инбаунд LTE на нодах A и B. Первому пользователю назначено 20 ГиБ, второму 50 ГиБ. Если первый использовал 4 ГиБ на A и 9 ГиБ на B, у него останется 7 ГиБ. У второго по-прежнему 50 ГиБ. Трафик через другой инбаунд на A или через LTE на ноде C в этот пакет не входит.
+
+Одна пара может входить только в одну квоту инбаундов пользователя. Отдельный лимит всей ноды при этом продолжает действовать. Если назначены оба ограничения, трафик пары учитывается в обоих соответствующих счётчиках. В общий трафик подписки он попадает один раз.
+
+## Как изменить состав шаблона
+
+1. Откройте **Квоты → Шаблоны → Редактировать**. Добавьте или уберите нужные пары. Для замены инбаунда на той же ноде снимите старый инбаунд и выберите новый. В шаблоне должна остаться хотя бы одна активная пара.
+2. Нажмите **Проверить изменения**. Сверьте списки добавления и удаления, число назначений, исчерпанных квот и конфликтов. Если новая пара уже используется другой квотой инбаундов хотя бы у одного получателя, весь шаблон останется без изменений. Проверьте назначения по фильтрам ноды и инбаунда, устраните пересечения и обновите просмотр.
+3. Нажмите **Подтвердить изменения**. Панель обновит все назначения шаблона в одной транзакции. При изменении шаблона или списка получателей после проверки потребуется новый просмотр.
+
+Если у пользователя оставалось **7 из 20 ГиБ**, после замены инбаунда у него останется **7 ГиБ**. Смена состава сохраняет идентификатор назначения, его название, лимит, накопленный расход, пороги, блокировку и дату сброса. Трафик через добавленную пару начнёт расходовать этот же остаток после синхронизации. Прошлый расход через удалённую пару останется в сумме. Новые подключения через неё будут подчиняться обычным правилам доступа и другим действующим лимитам.
+
+У пользователей с исчерпанной квотой блокировка распространится на новые пары. Изменение состава не выдаёт доступ к инбаундам вне разрешённых пользователю сквадов. При необходимости изменить пакет только одному человеку откройте его карточку.
+
+Синхронизация нод идёт в фоне. При свободном планировщике раз в 5 секунд он берёт до 100 пользователей. Сначала обрабатываются полные синхронизации, затем исчерпанные квоты и остальные изменения состава. При правке шаблона обновляются только затронутые ноды. Повторные правки объединяются, а ранее запланированная полная синхронизация сохраняется. До применения на ноде возможна задержка в ограничении доступа и учёте нового инбаунда.
+
+Шаблон можно переименовать без изменения состава. Удалить шаблон с назначениями нельзя. Перед удалением самой ноды или инбаунда из базы исключите их из шаблонов.
+
+## Обновление и перенос остатка
+
+Миграция `20261216000000_inbound_quota_groups` добавляет учёт по инбаундам и шаблоны, а `20261216010000_quota_template_changes` добавляет версии шаблонов и очередь обновления выбранных нод. После обновления все старые лимиты нод продолжают действовать в прежних границах. Перенос выполняется отдельно, после подтверждения администратора.
+
+1. До обновления проверьте резервную копию БД. Сначала проверьте новый шаблон на тестовом пользователе с двумя инбаундами. Проверьте также сохранённую конфигурацию клиента после исчерпания пакета и после сброса.
+2. На карточке шаблона нажмите **Проверить перенос**. Сравните набор нод и число подходящих групп. Отбор идёт по точному совпадению набора нод у старой группы, независимо от названия и размера пакета. Частичные совпадения, уже перенесённые группы и группы с конфликтующими назначениями не переносятся.
+3. Подтвердите перенос до 500 подходящих групп за один раз. Для следующей партии запросите новый предварительный просмотр. При изменении состава партии потребуется повторное подтверждение.
+4. В списке квот отфильтруйте назначения по шаблону и проверьте остатки. Учитывайте время синхронизации с нодами.
+
+**Пример переноса.** На момент подтверждения из 20 ГиБ израсходовано 13 ГиБ. У пользователя остаётся 7 ГиБ. Сохраняются UUID группы, лимит, общий расход, состояние блокировки, история отправленных предупреждений и дата сброса. Исторический расход невозможно точно разделить между инбаундами. Он остаётся в сумме группы, а новые счётчики пар стартуют с нуля. Дальше расход увеличивает только трафик выбранных пар. Остальные инбаунды освобождаются от прежнего ограничения этой группы.
+
+Если одинаковый набор нод используют разные тарифы, которые должны перейти на разные инбаунды, не подтверждайте общий перенос для этого набора. Проверка не определяет тариф по названию группы. Удаление старой группы с последующим созданием новой обнулит расход новой группы.
+
+Более ранние неоднозначные лимиты сквадов остаются в `user_squad_quotas` и возвращаются в `legacyNeedsReview`. Эта операция их не распределяет.
+
+## API
+
+Администратор управляет шаблонами и переносом. Для чтения шаблонов и работы с квотами отдельного пользователя также подходит API-токен с правами `users:*`. Передавайте его в заголовке `Authorization: Bearer <token>`. В примерах используются условные UUID.
 
 | Метод | Путь | Назначение |
 |---|---|---|
-| GET | `/api/users/{userUuid}/node-quotas` | Текущие лимиты и `legacyNeedsReview` |
-| GET | `/api/users/{userUuid}/node-quotas/status` | Счётчики, остаток, blocked, ожидающая синхронизация |
-| GET | `/api/users/{userUuid}/node-quotas/settings` | Общая политика: shared/legacy, период, дата сброса, порог |
-| PUT | `/api/users/{userUuid}/node-quotas/settings` | Установить общий период и порог |
-| PUT | `/api/users/{userUuid}/node-quotas/{nodeUuid}` | Создать или изменить индивидуальный лимит |
-| POST | `/api/users/{userUuid}/node-quotas/reset-all` | Сбросить потребление на всех нодах подписки |
-| POST | `/api/users/{userUuid}/node-quotas/{nodeUuid}/reset` | Ручной сброс **только указанной ноды** в любом режиме; общий период подписки не меняется |
-| DELETE | `/api/users/{userUuid}/node-quotas/{nodeUuid}` | Удаление индивидуального лимита ноды и постановка синхронизации доступа в очередь |
+| GET | `/api/node-quotas/templates` | Все шаблоны, пары и число назначений |
+| POST | `/api/node-quotas/templates` | Создать шаблон |
+| POST | `/api/node-quotas/templates/{templateUuid}/changes/preview` | Проверить новый состав шаблона и получить подтверждение |
+| PUT | `/api/node-quotas/templates/{templateUuid}` | Изменить название или применить проверенный состав |
+| DELETE | `/api/node-quotas/templates/{templateUuid}` | Удалить свободный шаблон |
+| GET | `/api/node-quotas/templates/assignments` | Список назначений для администратора |
+| POST | `/api/node-quotas/templates/{templateUuid}/preview` | Получить счётчики и `previewToken` без изменения данных |
+| POST | `/api/node-quotas/templates/{templateUuid}/migrate` | Передать `{"previewToken":"…"}` для переноса одной партии |
 
-**Примеры тел запросов:**
-
-```json
-{"periodDays":30,"thresholdPercent":80}
-```
+Для `POST /api/node-quotas/templates` возьмите UUID инбаунда из `configProfile.activeInbounds` соответствующей ноды. Ответ содержит `response.id`, который далее передаётся как `templateUuid`.
 
 ```json
-{"limitBytes":"85899345920","periodDays":null}
+{
+  "name": "LTE",
+  "targets": [
+    {"nodeUuid":"11111111-1111-4111-8111-111111111111","inboundUuid":"33333333-3333-4333-8333-333333333333"},
+    {"nodeUuid":"22222222-2222-4222-8222-222222222222","inboundUuid":"33333333-3333-4333-8333-333333333333"}
+  ]
+}
 ```
 
-`limitBytes:null` — безлимит. `limitBytes:"0"` — запрет доступа.
-`periodDays:null` у общей политики — только ручной общий сброс.
-Сохранение индивидуального лимита **не сбрасывает** уже использованный трафик.
+### Изменение через API
 
-При достижении порога или блокировки ноды генерируются
-`node_quota.threshold` / `node_quota.exhausted`, а при общем
-сбросе — `node_quota.reset` для каждой ноды. Вебхуки содержат идентификатор
-пользователя и ноды; получателю следует проверять подпись и дедуплицировать события.
+Для переименования достаточно передать в `PUT` поле `name`. Для замены состава отправьте в `POST /api/node-quotas/templates/{templateUuid}/changes/preview` название и **полный** новый список `targets` в формате создания выше. Пропущенные пары будут удалены.
 
-**Совместимость:** новая миграция `20261121010000_shared_node_quota_preferences`
-только создаёт таблицу общей политики. Ранее созданные лимиты сквадов и нод
-автоматически не удаляются. Проверка обновления должна включать восстановление
-дампа в отдельную тестовую базу и проверку выдачи подписки при превышении лимита.
+В `response` проверьте `addedTargets`, `removedTargets`, число назначений `assignedCount`, исчерпанных квот `blockedCount` и конфликтующих назначений `conflictCount`. При отсутствии конфликтов после подтверждения отправьте те же поля в `PUT /api/node-quotas/templates/{templateUuid}`, добавив поле `previewToken` из ответа. Токен переноса старых лимитов для этой операции не подходит.
 
-# Per-user node quotas
+Успешный ответ содержит `response.id`, `success` и `queuedCount` с числом пользователей, поставленных на синхронизацию. Ошибка 400 означает, что нужно проверить поля и наличие токена. При 409 проверьте уникальность имени, устраните конфликты и заново запросите просмотр. Данные расхода могут меняться между запросами. Сохраняются актуальные значения на момент применения.
 
-Open a user and use “Лимиты по серверам”. Choose a node, enter the byte limit,
-reset period in days and threshold percentage. Empty limit is unlimited; zero
-denies access. An empty reset period means manual reset. Saving a quota is separate
-from saving the main user form.
+### Создание пользователя
 
-API: GET /api/users/{userUuid}/node-quotas, PUT /{nodeUuid}, POST /{nodeUuid}/reset.
-PUT body: {"limitBytes":"85899345920","periodDays":30,"thresholdPercent":80}.
-Existing admin authentication or users:* API scope is required. GET also returns
-legacyNeedsReview for old squad quotas that could not be mapped unambiguously.
+Бот может создать пользователя с пакетом 20 ГиБ через `POST /api/users`. Сквады определяют доступ пользователя к инбаундам. Квота сама по себе доступ не выдаёт.
 
-Counters belong to user UUID + node UUID, regardless of overlapping squads.
-Usage is consumption-weighted as in upstream accounting. Global and node counters
-commit atomically with a persistent queue receipt. Node access is removed on
-exhaustion; squad memberships are never removed. Synchronization, individual and
-bulk user updates, and node startup configurations respect node blocks. Resets
-only restore access still permitted by normal user status and memberships.
-Synchronization remains asynchronous, so a small traffic overrun is possible.
-Periods apply at processing time, including traffic queued across a reset.
+```json
+{
+  "username": "example_user",
+  "expireAt": "2030-01-01T00:00:00Z",
+  "activeInternalSquads": ["44444444-4444-4444-8444-444444444444"],
+  "nodeQuotaGroups": [
+    {"templateUuid":"55555555-5555-4555-8555-555555555555","limitBytes":"21474836480"}
+  ]
+}
+```
 
-## Host variables
+Для другого тарифа используйте тот же `templateUuid` и передайте другой `limitBytes`. Значения в байтах передаются десятичными строками. Один ГиБ равен 1 073 741 824 байтам. Нулевой пакет сразу закрывает доступ. Для отсутствия ограничения пропустите назначение.
 
-The host remark variable picker includes NODE_NAME, NODE_TRAFFIC_USED,
-NODE_TRAFFIC_LEFT, NODE_TRAFFIC_LIMIT and NODE_TRAFFIC_PERCENT, each enclosed
-in double braces. LOCATION_* variants are aliases for compatibility.
-Select one node in the host's “Ноды” field for an unambiguous balance. If no node
-is selected, an inbound mapped to exactly one node can resolve it automatically.
-When no limit is configured for the resolved node or group, traffic variables
-(N_USED, N_LEFT, N_LIMIT, N_PCT and their NODE_/LOCATION_ aliases) expand to
-an empty string. NODE_NAME and N_NAME still show the node name. Hosts associated
-with a blocked node are omitted; for a shared host spanning several nodes, use
-separate hosts to retain independent
-visibility. Server-side quota enforcement still applies to saved configurations.
-`N_LIMIT` rounds the displayed size to a whole unit (for example, `10 GiB`);
-`NODE_TRAFFIC_LIMIT` and `LOCATION_TRAFFIC_LIMIT` retain their existing precision.
+### Назначения пользователя
 
-## Upgrading from squad quotas
+Базовый путь раздела — `/api/users/{userUuid}/node-quotas`.
 
-The new migration removes the old overlap restrictions and restores memberships
-removed by old quotas. A squad quota is transferred automatically only when it
-maps to exactly one node and no other quota for that user maps to that node.
-Counters, limits and reset dates are preserved in that case. Ambiguous quotas are
-archived in user_squad_quotas for manual allocation; they are not multiplied across
-nodes. A warning in the user form lists quotas requiring review. No old data is
-deleted. Use the same install.sh --update path as previous test builds.
+| Метод | Путь относительно базового | Назначение |
+|---|---|---|
+| GET | `/groups` | Все группы, `id`, `template_uuid`, `node_uuids`, `inbound_uuid`, `targets`, `limit_bytes`, `used_bytes`, `blocked`, `reset_at` |
+| POST | `/groups` | Создать назначение. Тело совпадает с одним элементом `nodeQuotaGroups` |
+| PUT | `/groups/{groupUuid}` | Для пакета по шаблону передайте тот же `templateUuid` и новый `limitBytes`. Расход сохранится |
+| DELETE | `/groups/{groupUuid}` | Снять лимит этой группы у пользователя |
+| POST | `/groups/{groupUuid}/reset` | Обнулить расход группы |
+| GET | `/status` | Очередь синхронизации `pendingSync`, группы `groups` и агрегаты нод `items` |
+| GET, PUT | `/settings` | Общий период и порог. Пример тела PUT — `{"periodDays":30,"thresholdPercent":80}` |
+| POST | `/reset-all` | Общий сброс всех квот пользователя |
+| GET | Базовый путь | Статистика нод и старые лимиты сквадов в `legacyNeedsReview` |
+| PUT, DELETE | `/{nodeUuid}` | Задать или снять отдельный лимит всей ноды |
+| POST | `/{nodeUuid}/reset` | Сбросить отдельный лимит всей ноды |
 
-## Webhooks
+У индивидуальной группы без шаблона укажите `name`, `nodeUuids` и `limitBytes`. Добавьте `inboundUuid`, если нужен только один инбаунд на всех выбранных нодах. Без него квота охватывает все инбаунды этих нод. Для однозначного обращения к группе используйте её собственный `groupUuid`.
 
-Use the standard Remnawave `WEBHOOK_ENABLED`, `WEBHOOK_URL` and
-`WEBHOOK_SECRET_HEADER` settings. Fork events use the same webhook queue and
-`X-Remnawave-Signature` / `X-Remnawave-Timestamp` headers as built-in events.
-The JSON body uses `id`, `scope`, `event`, `timestamp`, `data` and
-`meta.legacyEvent`. The public event names are `node_quota.threshold`,
-`node_quota.exhausted`, and `node_quota.reset`. Legacy `QUOTA_WEBHOOK_*`
-variables are no longer used. Receivers matching old `LOCATION_TRAFFIC_*`
-names must update their filters; the old name is in `meta.legacyEvent`.
-`data.location.uuid` identifies the node.
-Delivery uses the standard Remnawave queue; receivers must
-deduplicate event UUIDs and verify signatures and timestamp freshness.
+### Список с фильтрами
+
+```http
+GET /api/node-quotas/templates/assignments?scope=template&status=active&page=1&pageSize=25
+```
+
+Доступны `search`, `templateUuid`, `nodeUuid`, `inboundUuid`, `scope` (`node`, `inbound`, `template`), `status` (`active`, `blocked`), `page` с 1 и `pageSize` от 1 до 100. Ответ содержит `response.total`, `page`, `pageSize` и `items`. Каждая строка включает `username`, `userUuid`, `telegramId`, `groupUuid`, `name`, `templateName`, `targets`, `limitBytes`, `usedBytes`, `remainingBytes`, `blocked` и `resetAt`. Минимальный остаток равен нулю.
+
+## Учёт и синхронизация
+
+- Квоты считают фактические байты загрузки и отдачи. Множитель ноды и `USER_USAGE_IGNORE_BELOW_BYTES` действуют только на общий счётчик подписки. Повторная обработка того же задания не дублирует начисления.
+- Для учёта пар панель задаёт отдельные внутренние метки Xray. UUID, пароли клиентов и ссылки подписки сохраняются. Внешним обработчикам, читающим логи Xray напрямую, могут встречаться отрицательные числовые метки. Панель сопоставляет их с пользователем при обработке статистики, IP и отчётов.
+- При исчерпании пакета панель исключает пользователя из выбранных инбаундов на указанных нодах. Состав сквадов сохраняется. Синхронизация асинхронная, поэтому возможны задержка и небольшой перерасход. Трафик в очереди учитывается на момент обработки.
+- Общий сброс обнуляет квоты в одной транзакции. Нулевой пакет остаётся заблокированным. При `periodDays: null` общий сброс выполняется вручную. До настройки общей политики сохраняются старые даты сброса.
+
+## Переменные хостов и вебхуки
+
+В примечании хоста используйте `{{N_NAME}}`, `{{N_USED}}`, `{{N_LEFT}}`, `{{N_LIMIT}}`, `{{N_PCT}}`. Приоритет у квоты пары. На общем хосте нужен однозначный пакет для всех его нод. Без подходящего лимита переменные трафика возвращают пустую строку. `N_LIMIT` округляет размер до целой единицы. Продолжают работать варианты `NODE_*` и `LOCATION_*`.
+
+События `node_quota.threshold`, `node_quota.exhausted`, `node_quota.reset` отправляются через общую очередь с настройками `WEBHOOK_ENABLED`, `WEBHOOK_URL`, `WEBHOOK_SECRET_HEADER`. Проверяйте подпись `X-Remnawave-Signature`, время `X-Remnawave-Timestamp` и обрабатывайте каждый `id` один раз.
+
+В теле есть `scope`, `event`, `timestamp`, `data` и `meta.legacyEvent`. В `data.user.uuid` передаётся пользователь, в `data.location.nodeUuids` список нод, в `data.traffic` расход, лимит, остаток и порог. У события группы есть `data.group.uuid` и `name`. Для шаблона дополнительно передаётся `data.group.templateUuid`, для индивидуальной группы одного инбаунда — `data.group.inboundUuid` и `inboundTag`.

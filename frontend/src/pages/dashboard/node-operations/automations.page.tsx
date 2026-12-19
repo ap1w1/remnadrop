@@ -21,6 +21,7 @@ import classes from './automations.module.css'
 
 const PAGE_SIZE = 50
 const templates = [
+    { id: 'ip-rolling', title: 'Резерв IPv4 с повторной проверкой DPI', description: 'Если активный IPv4 недоступен, проверить хосты через DPI Checker. При подтверждении сменить IP и проверить снова. Для доменов можно включить обновление DNS.', icon: TbRoute },
     { id: 'offline', title: 'Резервный IP', description: 'Переключить недоступную ноду на запасной адрес', icon: TbRoute },
     { id: 'diagnostic', title: 'Проверка при падении', description: 'Проверить доступность хостов при снижении онлайна', icon: TbShieldCheck },
     { id: 'dns', title: 'IP домена', description: 'Изменить выбранную DNS-запись Cloudflare', icon: TbCloud },
@@ -57,11 +58,12 @@ export function AutomationsPage() {
     const [historyStatus, setHistoryStatus] = useState<string | null>(null), [historyRule, setHistoryRule] = useState<string | null>(null)
     const [historyMore, setHistoryMore] = useState(false), [historyError, setHistoryError] = useState('')
     const [params, setParams] = useSearchParams()
-    const handledQuery = useRef(''), historyRequest = useRef(0), previewRequest = useRef(0)
+    const handledQuery = useRef(''), historyRequest = useRef(0), previewRequest = useRef(0), rulesRequest = useRef(0)
 
     const loadRules = useCallback(async () => {
+        const request = ++rulesRequest.current
         const result = await instance.get(automationApi)
-        setRules(result.data.response)
+        if (request === rulesRequest.current) setRules(result.data.response)
     }, [])
     const loadHistory = useCallback(async (cursor?: string, filters?: { ruleId: string | null; status: string | null }) => {
         const request = ++historyRequest.current
@@ -76,17 +78,27 @@ export function AutomationsPage() {
         finally { if (request === historyRequest.current) setHistoryLoading(false) }
     }, [historyRule, historyStatus])
 
+    const loadOptions = useCallback(async () => {
+        const [options, accountData] = await Promise.allSettled([
+            instance.get(`${automationApi}/options`),
+            instance.get('/api/cloudflare-dns/accounts')
+        ])
+        if (options.status === 'fulfilled') {
+            setNodes(options.value.data.response.nodes)
+            setHosts(options.value.data.response.hosts)
+            setDpiCostLimit(options.value.data.response.dpiCostLimitUsd ?? 1)
+        }
+        if (accountData.status === 'fulfilled') setAccounts(accountData.value.data.response)
+        if (options.status === 'rejected') throw options.reason
+        if (accountData.status === 'rejected') throw accountData.reason
+    }, [])
     useEffect(() => {
         let active = true
-        void Promise.all([instance.get(automationApi), instance.get(`${automationApi}/options`), instance.get('/api/cloudflare-dns/accounts')])
-            .then(([r, o, a]) => {
-                if (!active) return
-                setRules(r.data.response); setNodes(o.data.response.nodes); setHosts(o.data.response.hosts)
-                setDpiCostLimit(o.data.response.dpiCostLimitUsd); setAccounts(a.data.response)
-            }).catch(error => { if (active) setError(apiError(error, 'Не удалось загрузить автоматизации')) })
+        void Promise.all([loadRules(), loadOptions()])
+            .catch(error => { if (active) setError(apiError(error, 'Не удалось загрузить данные автоматизаций')) })
             .finally(() => { if (active) setLoading(false) })
         return () => { active = false }
-    }, [])
+    }, [loadOptions, loadRules])
     useEffect(() => { void loadHistory(); return () => { historyRequest.current += 1 } }, [loadHistory])
     useEffect(() => {
         const timer = setInterval(() => {
@@ -108,25 +120,39 @@ export function AutomationsPage() {
     const refresh = async () => {
         setError('')
         try {
-            const [options, accountData] = await Promise.all([instance.get(`${automationApi}/options`), instance.get('/api/cloudflare-dns/accounts'), loadRules(), loadHistory()])
-            setNodes(options.data.response.nodes); setHosts(options.data.response.hosts); setDpiCostLimit(options.data.response.dpiCostLimitUsd); setAccounts(accountData.data.response)
+            await Promise.all([loadOptions(), loadRules(), loadHistory()])
         } catch (error) { setError(apiError(error, 'Не удалось обновить данные')) }
     }
     const openBuilder = (rule?: AutomationRule, template?: typeof templates[number]['id']) => {
         const initial = rule ? toInput(rule) : freshAutomation()
+        if (template === 'ip-rolling') {
+            initial.name = 'Резерв IPv4 с повторной проверкой DPI'
+            initial.trigger_type = 'ip_unavailable'
+            initial.actions = [
+                { type: 'dpi_check', hosts: [], location: 'russia', locations: [{ location: 'russia' }, { location: 'russia_mobile' }],
+                    gate: { minUnavailableRegions: 2, timeoutMinutes: 15 } },
+                { type: 'rotate_ip', when: 'dpi_unavailable', updateCloudflare: false, rolling: { maxAttempts: 3, waitMinutes: 5 } }
+            ]
+        }
         if (template === 'offline') Object.assign(initial, { name: 'Резервный IP ноды', trigger_type: 'node_offline', actions: [{ type: 'rotate_ip', updateCloudflare: false }] })
         if (template === 'diagnostic') Object.assign(initial, { name: 'Проверка при падении онлайна', actions: [{ type: 'dpi_check', hosts: [], location: 'russia' }] })
         if (template === 'dpi-failover') Object.assign(initial, {name:'DPI-failover ноды',trigger_type:'online_drop',actions:[
             {type:'dpi_check',hosts:[],location:'russia',locations:[{location:'russia'},{location:'russia_mobile'}],gate:{minUnavailableRegions:2,timeoutMinutes:15}},
-            {type:'rotate_ip',when:'dpi_unavailable',updateCloudflare:true},
+            {type:'rotate_ip',when:'dpi_unavailable',updateCloudflare:false},
         ]})
         if (template === 'dns') Object.assign(initial, { name: 'Изменение IP домена', trigger_type: 'manual', actions: [{ type: 'cloudflare_dns', accountId: '', zoneId: '', recordId: '', ipSource: 'static', newIp: '' }] })
         setDraft(initial); setEditingId(rule?.id ?? null); setInitialStep(0); setBuilderOpen(true)
     }
     const save = async (value: AutomationInput) => {
-        if (editingId) await instance.put(`${automationApi}/${editingId}`, value)
-        else await instance.post(automationApi, value)
-        await loadRules(); setMessage(editingId ? 'Изменения сохранены' : 'Правило создано')
+        setError(''); setMessage('')
+        const result = editingId
+            ? await instance.put(`${automationApi}/${editingId}`, value)
+            : await instance.post(automationApi, value)
+        // A successful write must never look like a failed save if a subsequent GET fails.
+        rulesRequest.current += 1
+        if (Array.isArray(result.data?.response)) setRules(result.data.response)
+        else await loadRules().catch(() => setError('Правило сохранено. Не удалось обновить список.'))
+        setMessage(editingId ? 'Изменения сохранены' : (value.node_uuids?.length ?? 0) > 1 ? `Создано правил — ${value.node_uuids?.length}` : 'Правило создано')
     }
     const mutate = async (id: string, action: () => Promise<unknown>, success: string) => {
         setBusyId(id); setError(''); setMessage('')
@@ -221,13 +247,13 @@ export function AutomationsPage() {
                             <Text size="xs" c="dimmed">При ошибке: {rule.failure_policy === 'stop' ? 'остановить сценарий' : 'продолжить'}</Text></Group>
                     </Card>
                 })}
-                <div><Text size="sm" fw={600} mt="md" mb="sm">Начать с шаблона</Text><SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>{templates.map(template => <UnstyledButton key={template.id} className={classes.template} onClick={() => openBuilder(undefined, template.id)}>
+                <div><Text size="sm" fw={600} mt="md" mb="sm">Начать с шаблона</Text><SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>{templates.map(template => <UnstyledButton key={template.id} className={classes.template} style={template.id === 'ip-rolling' ? { gridColumn: '1 / -1' } : undefined} onClick={() => openBuilder(undefined, template.id)}>
                     <Group gap="sm" mb="xs"><template.icon size={21} /><Text fw={600} size="sm">{template.title}</Text></Group><Text size="xs" c="dimmed">{template.description}</Text>
                 </UnstyledButton>)}</SimpleGrid></div>
             </Stack></Tabs.Panel>
             <Tabs.Panel value="history" pt="lg"><Stack gap="md">
                 <Group justify="space-between"><div><Title order={4}>Журнал запусков</Title><Text size="sm" c="dimmed">Результат каждого действия, включая ручные запуски</Text></div><Button variant="default" h={44} loading={historyLoading} leftSection={<TbRefresh size={17} />} onClick={() => void loadHistory()}>Обновить журнал</Button></Group>
-                <SimpleGrid cols={{ base: 1, sm: 2 }}><Select searchable clearable aria-label="Правило в журнале" placeholder="Все правила" value={historyRule} onChange={setHistoryRule} data={rules.map(rule => ({ value: rule.id, label: rule.name }))} />
+                <SimpleGrid cols={{ base: 1, sm: 2 }}><Select searchable clearable aria-label="Правило в журнале" placeholder="Все правила" value={historyRule} onChange={setHistoryRule} data={rules.map(rule => ({ value: rule.id, label: [rule.name, rule.node_name].filter(Boolean).join(' · ') }))} />
                     <Select clearable aria-label="Результат запуска" placeholder="Все результаты" value={historyStatus} onChange={setHistoryStatus} data={Object.entries(executionStatuses).map(([value, status]) => ({ value, label: status.label }))} /></SimpleGrid>
                 {historyError && <Alert color="red" role="alert">{historyError}</Alert>}
                 {historyLoading && !executions.length ? <Skeleton height={160} radius="md" /> : !executions.length ? <Card withBorder radius="md" p="xl"><Stack align="center" gap="xs"><TbHistory size={28} /><Text fw={600}>Запусков пока нет</Text><Text c="dimmed" size="sm" ta="center">После выполнения правила здесь появятся его действия и результаты.</Text></Stack></Card>
@@ -237,9 +263,14 @@ export function AutomationsPage() {
                             {execution.trigger_snapshot?.reason && <Text size="sm" c="dimmed">Условие: {execution.trigger_snapshot.reason}</Text>}
                             {(Array.isArray(execution.details) ? execution.details : []).map((detail, index) => <Card key={index} withBorder radius="md" p="sm"><Group wrap="nowrap" align="flex-start" gap="sm"><span className={classes.stepIndex}>{index + 1}</span><div style={{ minWidth: 0 }}>
                                 <Group gap="sm"><Text size="sm" fw={600}>{detail.title || actionLabels[detail.type as keyof typeof actionLabels] || 'Действие'}</Text><Badge size="xs" color={detail.status === 'pending' ? 'violet' : detail.status === 'skipped' ? 'gray' : detail.success ? 'teal' : 'red'}>{detail.status === 'pending' ? 'Ожидание DPI' : detail.status === 'skipped' ? 'Пропущено' : detail.success ? 'Выполнено' : 'Ошибка'}</Badge></Group>
+                                {(detail.attempt != null || detail.costUsd != null || detail.nextCheckAt) && <Group gap="xs" mt={5}>
+                                    {detail.attempt != null && <Text size="xs" c="dimmed">Попытка {detail.attempt}</Text>}
+                                    {detail.costUsd != null && <Text size="xs" c="dimmed">Стоимость DPI — {detail.costUsd} USD</Text>}
+                                    {detail.nextCheckAt && <Text size="xs" c="dimmed">Повторная проверка — {displayDate(detail.nextCheckAt)}</Text>}
+                                </Group>}
                                 {detail.type==='dpi_check'&&<Group gap="xs" mt={5}>
                                     <Badge size="sm" variant="light" color={detail.outcome==='unavailable'?'red':detail.outcome==='available'?'teal':'orange'}>
-                                        {detail.outcome==='unavailable'?'Недоступно — аварийная ветка':detail.outcome==='available'?'Доступно — переключение не требуется':detail.outcome==='unknown'?'Неопределённо — переключение запрещено':detail.status==='pending'?'Идёт проверка…':'Нет подтверждённого результата'}
+                                        {detail.outcome==='unavailable'?'Недоступно — аварийная ветка':detail.outcome==='available'?'Доступно — переключение не требуется':detail.outcome==='unknown'?'Неопределённо — переключение запрещено':detail.nextCheckAt?'Пауза перед проверкой':detail.status==='pending'?'Идёт проверка…':'Нет подтверждённого результата'}
                                     </Badge>
                                 </Group>}
                                 <Text size="sm" mt={4} className={classes.detailMessage}>{detail.message}</Text>

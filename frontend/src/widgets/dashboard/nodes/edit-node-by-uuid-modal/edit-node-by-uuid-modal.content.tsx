@@ -53,7 +53,11 @@ export const EditNodeByUuidModalContent = (props: IProps) => {
 
     const { mutate: updateNode, isPending: isUpdateNodePending } = useUpdateNode({
         mutationFns: {
-            onSuccess: async () => {
+            onSuccess: async (updatedNode) => {
+                queryClient.setQueryData(
+                    nodesQueryKeys.getNode({ uuid: nodeUuid }).queryKey,
+                    updatedNode
+                )
                 queryClient.refetchQueries({
                     queryKey: nodesQueryKeys.getAllNodes.queryKey
                 })
@@ -62,6 +66,7 @@ export const EditNodeByUuidModalContent = (props: IProps) => {
                 })
 
                 form.resetDirty()
+                form.resetTouched()
             }
         }
     })
@@ -74,6 +79,9 @@ export const EditNodeByUuidModalContent = (props: IProps) => {
                 countryCode: fetchedNode.countryCode,
                 name: fetchedNode.name,
                 address: fetchedNode.address,
+                backupIpv6: fetchedNode.backupIpv6 ?? null,
+                ipv6FailoverEnabled: fetchedNode.ipv6FailoverEnabled ?? true,
+                ipv6AutoReturn: fetchedNode.ipv6AutoReturn ?? true,
                 port: fetchedNode.port ?? undefined,
                 isTrafficTrackingActive: fetchedNode.isTrafficTrackingActive ?? undefined,
                 trafficLimitBytes: fetchedNode.trafficLimitBytes ?? undefined,

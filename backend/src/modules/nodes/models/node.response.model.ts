@@ -13,6 +13,10 @@ export class NodeResponseModel {
     public port: null | number;
     public proxyUrl: string | null;
     public backupProxyUrl: string | null;
+    public backupIpv6: string | null;
+    public ipv6FailoverEnabled: boolean;
+    public ipv6AutoReturn: boolean;
+    public isUsingBackupIpv6: boolean;
     public isConnected: boolean;
     public isConnecting: boolean;
     public isDisabled: boolean;
@@ -52,6 +56,10 @@ export class NodeResponseModel {
         this.port = data.port;
         this.proxyUrl = data.proxyUrl;
         this.backupProxyUrl = data.backupProxyUrl;
+        this.backupIpv6 = data.backupIpv6;
+        this.ipv6FailoverEnabled = data.ipv6FailoverEnabled;
+        this.ipv6AutoReturn = data.ipv6AutoReturn;
+        this.isUsingBackupIpv6 = data.isUsingBackupIpv6;
         this.isConnected = data.isConnected;
         this.isConnecting = data.isConnecting;
         this.isDisabled = data.isDisabled;

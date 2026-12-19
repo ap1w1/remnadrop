@@ -13,11 +13,12 @@ import {
     TextInput,
     Tooltip
 } from '@mantine/core'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { TbPlus, TbRefresh, TbTrash } from 'react-icons/tb'
 
 import { instance } from '@shared/api/axios'
+import { hostsQueryKeys } from '@shared/api/hooks'
 import { useIsMobile } from '@shared/hooks'
 
 type Entry = {
@@ -28,6 +29,14 @@ type Entry = {
     last_checked_at: string | null
     rotation_minutes: number | null
     last_error: string | null
+}
+
+type RotationResult = {
+    success: boolean
+    previousIp?: string
+    newIp?: string
+    hostsUpdated?: number
+    error?: string
 }
 
 function describeError(message: string) {
@@ -53,10 +62,12 @@ function describeError(message: string) {
 
 export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
     const isMobile = useIsMobile()
+    const queryClient = useQueryClient()
     const [ip, setIp] = useState('')
     const [minutes, setMinutes] = useState<number | string>('')
     const [busy, setBusy] = useState('')
     const [error, setError] = useState('')
+    const [message, setMessage] = useState('')
     const base = `/api/nodes/${nodeUuid}/ip-pool`
     const {
         data: records = [],
@@ -74,16 +85,14 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
     const action = async (id: string, fn: () => Promise<unknown>) => {
         setBusy(id)
         setError('')
+        setMessage('')
         try {
             await fn()
         } catch (cause) {
-            const message = (cause as { response?: { data?: { message?: unknown } } }).response
+            const detail = (cause as { response?: { data?: { message?: unknown } } }).response
                 ?.data?.message
-            setError(
-                typeof message === 'string'
-                    ? describeError(message)
-                    : 'Не удалось выполнить операцию'
-            )
+            const message = Array.isArray(detail) ? detail.join('. ') : detail
+            setError(typeof message === 'string' ? describeError(message) : 'Не удалось выполнить операцию')
         } finally {
             // A rejected rotation can also update the last verification result.
             await refetch()
@@ -91,18 +100,37 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
         }
     }
 
+    const selectIp = (entry: Entry) =>
+        action('rotate:' + entry.id, async () => {
+            const { data } = await instance.post<{ response: RotationResult }>(
+                `${base}/${entry.id}/rotate`
+            )
+            const result = data.response
+            if (!result?.success) {
+                setError(describeError(result?.error || 'Не удалось переключить IP'))
+                return
+            }
+            void queryClient.invalidateQueries({ queryKey: hostsQueryKeys.getAllHosts.queryKey })
+            setMessage(
+                result.previousIp && result.newIp
+                    ? `${result.previousIp} → ${result.newIp}. Обновлено хостов — ${result.hostsUpdated ?? 0}.`
+                    : `Активный IP — ${entry.ip}.`
+            )
+        })
+
     return (
         <Stack gap="md">
             <form
                 onSubmit={(event) => {
                     event.preventDefault()
-                    if (!ip.trim() || busy) return
+                    if (!ip.trim() || busy || isPending || isError) return
                     void action('add', async () => {
                         await instance.post(base, {
                             ip: ip.trim(),
                             rotationMinutes: minutes === '' ? null : Number(minutes)
                         })
                         setIp('')
+                        setMinutes('')
                     })
                 }}
             >
@@ -137,6 +165,7 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
                     </Button>
                 </Group>
             </form>
+            {message && <Alert role="status" color="teal">{message}</Alert>}
             {error && (
                 <Alert role="alert" color="red">
                     {error}
@@ -231,17 +260,14 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
                                             </ActionIcon>
                                         </Tooltip>
                                         <Button
+                                            aria-label={`Выбрать ${entry.ip}`}
                                             size="sm"
                                             color="cyan"
                                             variant="light"
                                             style={{ flexGrow: isMobile ? 1 : 0 }}
                                             loading={busy === 'rotate:' + entry.id}
-                                            disabled={!!busy || entry.is_active || !verified}
-                                            onClick={() =>
-                                                void action('rotate:' + entry.id, () =>
-                                                    instance.post(`${base}/${entry.id}/rotate`)
-                                                )
-                                            }
+                                            disabled={!!busy || entry.is_active}
+                                            onClick={() => void selectIp(entry)}
                                         >
                                             Выбрать
                                         </Button>
@@ -280,9 +306,15 @@ export function NodeIpPoolCard({ nodeUuid }: { nodeUuid: string }) {
                 </Stack>
             )}
             <Text c="dimmed" size="xs">
-                Панель сравнивает сертификаты по основному и резервному адресам. При переключении
-                меняется только адрес связанных хостов.
+                При выборе панель заново проверит адрес и сертификат ноды. При успехе изменится
+                только IPv4 связанных хостов. Адрес управления останется прежним.
             </Text>
+            {!records.some(entry => entry.is_active) && !isPending && !isError && (
+                <Text c="dimmed" size="xs">
+                    Если у хостов один публичный IPv4, можно сразу выбрать резервный адрес.
+                    Если адресов несколько, сначала добавьте и выберите текущий IPv4 хостов.
+                </Text>
+            )}
         </Stack>
     )
 }

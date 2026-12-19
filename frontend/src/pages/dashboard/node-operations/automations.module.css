@@ -78,8 +78,8 @@
     position: sticky;
     bottom: 0;
     z-index: 2;
-    margin: 24px -16px -16px;
-    padding: 16px;
+    margin: 24px calc(-1 * var(--mantine-spacing-sm)) calc(-1 * var(--mantine-spacing-sm));
+    padding: var(--mantine-spacing-sm);
     border-top: 1px solid var(--mantine-color-default-border);
     background: var(--mantine-color-body);
 }
@@ -88,6 +88,13 @@
     white-space: pre-wrap;
 }
 @media (max-width: 48em) {
+    .stepper :global(.mantine-Stepper-step) {
+        flex-direction: column;
+        gap: 6px;
+    }
+    .stepper :global(.mantine-Stepper-stepBody) { margin: 0; }
+    .stepper :global(.mantine-Stepper-stepLabel) { font-size: var(--mantine-font-size-xs); }
+    .stepper :global(.mantine-Stepper-separator) { margin-inline: 4px; }
     .toolbar { grid-template-columns: 1fr; }
     .ruleBody { grid-template-columns: 1fr; }
     .header > * { max-width: 100%; }

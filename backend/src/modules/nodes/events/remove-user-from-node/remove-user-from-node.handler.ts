@@ -16,12 +16,12 @@ export class RemoveUserFromNodeHandler implements IEventHandler<RemoveUserFromNo
         private readonly nodesRepository: NodesRepository,
         private readonly nodesQueuesService: NodesQueuesService,
     ) {}
-    async handle(event: RemoveUserFromNodeEvent, strict = false) {
+    async handle(event: RemoveUserFromNodeEvent, strict = false, targetNodes?: string[]) {
         try {
-            const nodes = await this.nodesRepository.findConnectedNodesWithoutInbounds();
+            const nodes = await this.nodesRepository.findConnectedNodesWithoutInbounds(targetNodes);
 
             if (nodes.length === 0) {
-                if (strict) throw new Error('No connected nodes; synchronization deferred');
+                if (strict && !targetNodes) throw new Error('No connected nodes; synchronization deferred');
                 return;
             }
 

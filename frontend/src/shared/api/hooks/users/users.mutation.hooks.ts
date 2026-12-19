@@ -25,7 +25,20 @@ import { createMutationHook } from '../../tsq-helpers'
 
 export const useCreateUser = createMutationHook({
     endpoint: CreateUserCommand.TSQ_url,
-    bodySchema: CreateUserCommand.RequestSchema.extend({nodeQuotaGroups:z.array(z.object({name:z.string().trim().min(1).max(80),nodeUuids:z.array(z.string().uuid()).min(1).max(20),limitBytes:z.string().regex(/^\d+$/)})).max(50).optional()}),
+    bodySchema: CreateUserCommand.RequestSchema.extend({
+        nodeQuotaGroups: z.array(z.union([
+            z.object({
+                name: z.string().trim().min(1).max(80),
+                nodeUuids: z.array(z.string().uuid()).min(1).max(20),
+                inboundUuid: z.string().uuid().optional(),
+                limitBytes: z.string().regex(/^\d+$/)
+            }),
+            z.object({
+                templateUuid: z.string().uuid(),
+                limitBytes: z.string().regex(/^\d+$/)
+            })
+        ])).max(50).optional()
+    }),
     responseSchema: CreateUserCommand.ResponseSchema,
     requestMethod: CreateUserCommand.endpointDetails.REQUEST_METHOD,
 

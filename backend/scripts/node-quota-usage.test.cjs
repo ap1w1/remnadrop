@@ -34,11 +34,14 @@ function adapter(connection) {
 
 async function addWarningColumns(pg) {
     await pg.exec(`
+        CREATE TABLE config_profile_inbounds(uuid uuid PRIMARY KEY,tag text);
         ALTER TABLE user_node_quota_preferences ADD COLUMN threshold_percents integer[] NOT NULL DEFAULT ARRAY[80];
         ALTER TABLE user_node_quotas ADD COLUMN sent_threshold_percents integer[] NOT NULL DEFAULT '{}';
         ALTER TABLE user_node_quota_groups ADD COLUMN sent_threshold_percents integer[] NOT NULL DEFAULT '{}';
         ALTER TABLE node_quota_events ADD COLUMN threshold_percent integer;
     `);
+    await pg.exec(readFileSync(join(__dirname,'../prisma/migrations/20261216000000_inbound_quota_groups/migration.sql'),'utf8'));
+    await pg.exec(readFileSync(join(__dirname,'../prisma/migrations/20261216010000_quota_template_changes/migration.sql'),'utf8'));
 }
 
 test('node quota counts usage in bytes and deduplicates a repeated job', async () => {

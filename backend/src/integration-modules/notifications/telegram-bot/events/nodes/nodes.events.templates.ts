@@ -1,11 +1,11 @@
 import dayjs from 'dayjs';
 
 import { prettyBytesUtil } from '@common/utils/bytes';
-import { EVENTS, TNodeEvents } from '@libs/contracts/constants';
+import { EVENTS } from '@libs/contracts/constants';
 
-import { NodeEvent } from '@integration-modules/notifications/interfaces';
+import { NodeEvent, NodeIpv6Event } from '@integration-modules/notifications/interfaces';
 
-export type NodesEventsTemplate = (event: NodeEvent) => string | null;
+export type NodesEventsTemplate<T> = (event: T) => string | null;
 
 const separator = '➖➖➖➖➖➖➖➖➖';
 
@@ -19,7 +19,25 @@ const nodeBasicInfo = (e: NodeEvent) => `
 <b>Address:</b> <code>${e.node.address}</code>
 `;
 
-export const NODES_EVENTS_TEMPLATES: Record<TNodeEvents, NodesEventsTemplate> = {
+const ipv6NodeName = ({ node }: NodeIpv6Event) =>
+    `<code>${node.name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</code>`;
+
+export const IPV6_EVENTS_TEMPLATES: Record<
+    NodeIpv6Event['eventName'],
+    NodesEventsTemplate<NodeIpv6Event>
+> = {
+    [EVENTS.NODE.IPV6_FAILOVER]: (e) => `
+${nodeHeader('⚠️', 'nodeIpv6Failover', 'Панель перешла на резервный IPv6')}
+<b>Нода</b> ${ipv6NodeName(e)}`,
+    [EVENTS.NODE.IPV6_RESTORED]: (e) => `
+${nodeHeader('✅', 'nodeIpv6Restored', 'Панель вернулась на основной адрес')}
+<b>Нода</b> ${ipv6NodeName(e)}`,
+};
+
+export const NODES_EVENTS_TEMPLATES: Record<
+    NodeEvent['eventName'],
+    NodesEventsTemplate<NodeEvent>
+> = {
     [EVENTS.NODE.CREATED]: (e) => `
 ${nodeHeader('<tg-emoji emoji-id="5282843764451195532">🖥️</tg-emoji>', 'nodeCreated')}
 ${nodeBasicInfo(e)}`,
