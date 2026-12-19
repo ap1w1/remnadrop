@@ -11,6 +11,7 @@ on:
       - 'scripts/compose-files.py'
       - 'scripts/patch-limiter.py'
       - 'scripts/fetch-editor-assets.mjs'
+      - 'scripts/check-editor-assets.mjs'
       - 'editor-assets.lock.json'
       - 'migrate-2.8.1.sh'
       - 'upgrade-fork.sh'

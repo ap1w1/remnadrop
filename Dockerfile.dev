@@ -12,6 +12,16 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     && go test ./... \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/remnawave-limiter ./cmd/limiter
 
+# The upstream URLs are mutable. Reuse the verified bundle across panel builds
+# until the lock or the downloader changes.
+FROM node:24.22.3-trixie-slim AS editor-assets
+WORKDIR /remnadrop
+COPY editor-assets.lock.json ./
+COPY scripts/fetch-editor-assets.mjs ./scripts/
+RUN node scripts/fetch-editor-assets.mjs /assets
+COPY scripts/check-editor-assets.mjs ./scripts/
+RUN --network=none node scripts/check-editor-assets.mjs /assets
+
 FROM node:24.22.3-trixie-slim AS frontend-build
 WORKDIR /build
 COPY frontend/package*.json ./
@@ -30,10 +40,8 @@ RUN ln -s /build/node_modules /fork-libs/contract/node_modules \
     && cp -a /fork-libs/contract/build/. /build/node_modules/@remnawave/backend-contract/build/ \
     && cp -a /fork-libs/subscription-page/build/. /build/node_modules/@remnawave/subscription-page-types/build/
 COPY frontend/ ./
-COPY editor-assets.lock.json /remnadrop/editor-assets.lock.json
-COPY scripts/fetch-editor-assets.mjs /remnadrop/scripts/fetch-editor-assets.mjs
-RUN node /remnadrop/scripts/fetch-editor-assets.mjs /build/public/assets \
-    && NODE_OPTIONS=--max-old-space-size=3072 npm run start:build
+COPY --from=editor-assets /assets/ ./public/assets/
+RUN NODE_OPTIONS=--max-old-space-size=3072 npm run start:build
 
 FROM node:24.22.3-trixie-slim AS backend-build
 WORKDIR /app
