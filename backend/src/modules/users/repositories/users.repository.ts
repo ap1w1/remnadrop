@@ -160,8 +160,9 @@ export class UsersRepository {
         const result = await this.qb.kysely
             .selectFrom('users')
             .select('tId')
-            .where('expireAt', '>=', start)
-            .where('expireAt', '<=', end)
+            // expire_at stores UTC without a time zone. Prisma binds Date as timestamptz.
+            .where('expireAt', '>=', sql<Date>`(${start}::timestamptz AT TIME ZONE 'UTC')`)
+            .where('expireAt', '<=', sql<Date>`(${end}::timestamptz AT TIME ZONE 'UTC')`)
             .execute();
         return result.map((value) => ({ tId: value.tId }));
     }
